@@ -5,8 +5,10 @@ import { supabaseEnv } from "./env";
 
 /** Supabase client acting as the signed-in user, so row level security applies. */
 export async function createClient() {
-  const { url, key } = supabaseEnv();
+  // Read cookies first: it marks the page as per-request, so a build without
+  // Supabase settings (e.g. a preview deploy) doesn't try to prerender it.
   const cookieStore = await cookies();
+  const { url, key } = supabaseEnv();
   return createServerClient(url, key, {
     cookies: {
       getAll() {
