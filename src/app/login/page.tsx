@@ -26,6 +26,11 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
               <form id="signout" action={signOut} />
             </p>
           )}
+          {error === "db-access" && (
+            <p className="mb-4 rounded-xl bg-rose-50 px-3 py-2 text-sm text-rose-800">
+              Signed in, but the app isn't allowed to read its tables. Run supabase/migrations/20261218000002_api_grants.sql in the Supabase SQL Editor.
+            </p>
+          )}
           {configured ? (
             <LoginForm otpEnabled={process.env.NEXT_PUBLIC_PHONE_OTP_ENABLED === "true"} />
           ) : (

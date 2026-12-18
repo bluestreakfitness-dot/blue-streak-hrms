@@ -28,7 +28,8 @@ Vitest. The Sync Agent is a small Node.js program (`sync-agent/`).
 1. **Supabase.** Create a project at [supabase.com](https://supabase.com), region **Mumbai (ap-south-1)**.
    The Pro plan is recommended for daily backups.
 2. **Database.** In the project's SQL Editor, run `supabase/migrations/20261218000001_phase1_core.sql`,
-   then `supabase/seed.sql` (the 8 branches and departments).
+   then `supabase/migrations/20261218000002_api_grants.sql` (lets signed-in users reach the tables;
+   newer projects don't allow it by default), then `supabase/seed.sql` (the 8 branches and departments).
 3. **Your Owner login.** Authentication > Users > Add user, with your email and a password, tick
    *Auto confirm user*. Then run `supabase/make-owner.sql` in the SQL Editor with your email in it.
 4. **Hosting.** Import this repository in [Vercel](https://vercel.com) (`vercel.json` pins functions to Mumbai).
