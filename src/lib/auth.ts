@@ -1,0 +1,49 @@
+import "server-only";
+import { cache } from "react";
+import { redirect } from "next/navigation";
+import { createClient } from "./supabase/server";
+import { isAdminRole, type AppRole } from "./roles";
+
+export type CurrentUser = {
+  userId: string;
+  email: string | null;
+  role: AppRole;
+  branchIds: string[];
+  employeeId: string | null;
+  name: string;
+};
+
+/** The signed-in user with their role. Redirects to /login when signed out. Cached per request. */
+export const getCurrentUser = cache(async (): Promise<CurrentUser> => {
+  const supabase = await createClient();
+  const { data } = await supabase.auth.getClaims();
+  const claims = data?.claims;
+  if (!claims?.sub) redirect("/login");
+
+  const [{ data: appUser }, { data: emp }] = await Promise.all([
+    supabase.from("app_users").select("role, branch_ids, display_name").eq("user_id", claims.sub).maybeSingle(),
+    supabase.from("employees").select("id, full_name").eq("user_id", claims.sub).maybeSingle(),
+  ]);
+  if (!appUser) redirect("/login?error=no-access");
+
+  return {
+    userId: claims.sub,
+    email: (claims.email as string | undefined) ?? null,
+    role: appUser.role as AppRole,
+    branchIds: appUser.branch_ids ?? [],
+    employeeId: emp?.id ?? null,
+    name: appUser.display_name || emp?.full_name || (claims.email as string | undefined) || "You",
+  };
+});
+
+export async function requireRole(...roles: AppRole[]): Promise<CurrentUser> {
+  const user = await getCurrentUser();
+  if (!roles.includes(user.role)) redirect("/?error=forbidden");
+  return user;
+}
+
+export async function requireAdmin(): Promise<CurrentUser> {
+  const user = await getCurrentUser();
+  if (!isAdminRole(user.role)) redirect("/?error=forbidden");
+  return user;
+}

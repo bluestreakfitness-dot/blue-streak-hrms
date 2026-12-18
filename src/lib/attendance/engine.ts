@@ -1,0 +1,231 @@
+// Attendance rules engine: turns one day's punches into a status, using the employee's shift.
+// Pure functions, no database access, so every rule here is covered by unit tests.
+//
+// Rules (decided by Vishal, Dec 2026):
+// - Punches within 3 minutes of each other are merged (double taps).
+// - Full day needs at least 6 h worked INSIDE shift timings; 3 to 6 h is HD; under 3 h is A.
+// - Late strike: in at shift start + 15 min or later. Early strike: out 10 min or more before end.
+//   Strike minutes are counted from the shift start (or to the shift end), not from the grace.
+// - Split shifts: each half's start and end are checked, so a day can have two late strikes.
+//   Missing a whole half is HD; missing both is A.
+// - A day that is HD or A is not also a strike.
+// - A half with a single punch is MP (missing punch), held for review and never auto-paid.
+// - Sundays (weekly off) and branch holidays: WO / PH; working on them is flagged for extra pay.
+
+import { timeToMinutes, type ISODate } from "./dates";
+
+export type ShiftTemplate = {
+  kind: "straight" | "split";
+  seg1_start: string;
+  seg1_end: string;
+  seg2_start?: string | null;
+  seg2_end?: string | null;
+  late_grace_min?: number;
+  early_grace_min?: number;
+  full_day_min?: number;
+  half_day_min?: number;
+};
+
+export type DayStatus = "P" | "PL" | "LE" | "HD" | "A" | "MP" | "WO" | "PH" | "NS";
+// NS = no shift assigned yet, so the engine can't judge the day.
+
+export type Segment = { start: number; end: number };
+
+export type SegmentResult = {
+  segment: Segment;
+  punches: number[]; // merged punches assigned to this half
+  in: number | null;
+  out: number | null;
+  insideMin: number;
+  lateMin: number; // > 0 only when it is a strike
+  earlyMin: number; // > 0 only when it is a strike
+};
+
+export type DayResult = {
+  date: ISODate;
+  status: DayStatus;
+  insideMin: number;
+  segments: SegmentResult[];
+  lateStrikes: number[]; // minutes late, one entry per strike (split shifts can have two)
+  earlyStrikes: number[];
+  workedOnOff: boolean; // punched on a weekly off or public holiday
+  reason: string;
+};
+
+export const MERGE_WINDOW_MIN = 3;
+
+export function segmentsOf(shift: ShiftTemplate): Segment[] {
+  const segs: Segment[] = [{ start: timeToMinutes(shift.seg1_start), end: timeToMinutes(shift.seg1_end) }];
+  if (shift.kind === "split" && shift.seg2_start && shift.seg2_end) {
+    segs.push({ start: timeToMinutes(shift.seg2_start), end: timeToMinutes(shift.seg2_end) });
+  }
+  return segs;
+}
+
+/** Sorts punches (minute of day) and drops any within `window` minutes of the previous kept one. */
+export function mergePunches(minutes: number[], window = MERGE_WINDOW_MIN): number[] {
+  const sorted = [...minutes].sort((a, b) => a - b);
+  const out: number[] = [];
+  for (const m of sorted) {
+    if (out.length === 0 || m - out[out.length - 1] > window) out.push(m);
+  }
+  return out;
+}
+
+function overlap(a1: number, a2: number, b1: number, b2: number): number {
+  return Math.max(0, Math.min(a2, b2) - Math.max(a1, b1));
+}
+
+/** Assigns each punch to the nearest half of a split shift (boundary = midpoint of the break). */
+function assignToSegments(punches: number[], segs: Segment[]): number[][] {
+  if (segs.length === 1) return [punches];
+  const boundary = (segs[0].end + segs[1].start) / 2;
+  return [punches.filter((p) => p < boundary), punches.filter((p) => p >= boundary)];
+}
+
+export type EvaluateInput = {
+  date: ISODate;
+  punches: number[]; // minute of day, IST
+  shift: ShiftTemplate | null;
+  isWeeklyOff?: boolean;
+  isHoliday?: boolean;
+};
+
+export function evaluateDay({ date, punches, shift, isWeeklyOff, isHoliday }: EvaluateInput): DayResult {
+  const merged = mergePunches(punches);
+  const base = { date, insideMin: 0, segments: [], lateStrikes: [], earlyStrikes: [] };
+
+  if (isHoliday || isWeeklyOff) {
+    return {
+      ...base,
+      status: isHoliday ? "PH" : "WO",
+      workedOnOff: merged.length >= 2,
+      reason: merged.length >= 2
+        ? `Worked on ${isHoliday ? "a holiday" : "a weekly off"}: check for extra day's pay`
+        : isHoliday ? "Public holiday" : "Weekly off",
+    };
+  }
+  if (!shift) {
+    return { ...base, status: "NS", workedOnOff: false, reason: "No shift assigned" };
+  }
+
+  const segs = segmentsOf(shift);
+  const lateGrace = shift.late_grace_min ?? 15;
+  const earlyGrace = shift.early_grace_min ?? 10;
+  const shiftLen = segs.reduce((s, g) => s + (g.end - g.start), 0);
+  // A shift shorter than 6 h can't need 6 h inside it, so cap the thresholds at the shift length.
+  const fullDay = Math.min(shift.full_day_min ?? 360, shiftLen);
+  const halfDay = Math.min(shift.half_day_min ?? 180, fullDay);
+
+  const groups = assignToSegments(merged, segs);
+  const segments: SegmentResult[] = segs.map((segment, i) => {
+    const ps = groups[i];
+    const inT = ps.length >= 1 ? ps[0] : null;
+    const outT = ps.length >= 2 ? ps[ps.length - 1] : null;
+    const insideMin = inT !== null && outT !== null ? overlap(inT, outT, segment.start, segment.end) : 0;
+    const late = inT !== null && inT - segment.start >= lateGrace ? inT - segment.start : 0;
+    const early = outT !== null && segment.end - outT >= earlyGrace ? segment.end - outT : 0;
+    return { segment, punches: ps, in: inT, out: outT, insideMin, lateMin: late, earlyMin: early };
+  });
+
+  const insideMin = segments.reduce((s, r) => s + r.insideMin, 0);
+  const result = (status: DayStatus, reason: string, strikes = false): DayResult => ({
+    date,
+    status,
+    insideMin,
+    segments,
+    lateStrikes: strikes ? segments.filter((s) => s.lateMin > 0).map((s) => s.lateMin) : [],
+    earlyStrikes: strikes ? segments.filter((s) => s.earlyMin > 0).map((s) => s.earlyMin) : [],
+    workedOnOff: false,
+    reason,
+  });
+
+  if (merged.length === 0) return result("A", "No punches");
+
+  const single = segments.find((s) => s.punches.length === 1);
+  if (single) {
+    const half = segments.length > 1 ? (segments.indexOf(single) === 0 ? "first half" : "second half") : "shift";
+    return result("MP", `Only one punch in the ${half}: needs a correction`);
+  }
+
+  const attended = segments.filter((s) => s.insideMin > 0);
+  if (segments.length > 1 && attended.length === 1) {
+    return result("HD", "Missed one half of the split shift");
+  }
+  if (insideMin < halfDay) return result("A", `Only ${fmtDur(insideMin)} inside shift (under ${fmtDur(halfDay)})`);
+  if (insideMin < fullDay) return result("HD", `${fmtDur(insideMin)} inside shift (under ${fmtDur(fullDay)})`);
+
+  const lateTotal = segments.reduce((s, r) => s + r.lateMin, 0);
+  const earlyTotal = segments.reduce((s, r) => s + r.earlyMin, 0);
+  if (lateTotal > 0) return result("PL", `In ${lateTotal} min late`, true);
+  if (earlyTotal > 0) return result("LE", `Out ${earlyTotal} min early`, true);
+  return result("P", `${fmtDur(insideMin)} inside shift`);
+}
+
+export function fmtDur(min: number): string {
+  return `${Math.floor(min / 60)}h ${String(min % 60).padStart(2, "0")}m`;
+}
+
+export type StrikeLedgerEntry = {
+  date: ISODate;
+  kind: "late" | "early";
+  strikeNo: number;
+  minutes: number;
+  deductedMin: number; // minutes deducted on this day
+};
+
+/**
+ * Applies the 2-free-strikes rule across a salary cycle. Late and early are counted separately.
+ * On the 3rd strike the minutes of strikes 1, 2 and 3 are deducted; every later strike in full.
+ * Days must be in date order and belong to one cycle.
+ */
+export function strikeLedger(days: Pick<DayResult, "date" | "lateStrikes" | "earlyStrikes">[], freeStrikes = 2): StrikeLedgerEntry[] {
+  const out: StrikeLedgerEntry[] = [];
+  for (const kind of ["late", "early"] as const) {
+    let count = 0;
+    let held = 0; // minutes of the free strikes, deducted when the next one arrives
+    for (const day of days) {
+      for (const minutes of kind === "late" ? day.lateStrikes : day.earlyStrikes) {
+        count += 1;
+        let deductedMin = 0;
+        if (count <= freeStrikes) held += minutes;
+        else if (count === freeStrikes + 1) deductedMin = held + minutes;
+        else deductedMin = minutes;
+        out.push({ date: day.date, kind, strikeNo: count, minutes, deductedMin });
+      }
+    }
+  }
+  return out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.kind === "late" ? -1 : 1));
+}
+
+/** Per-minute rate = per-day salary / shift minutes. Only the final amount is rounded, to the paisa. */
+export function strikeDeductionRupees(totalMinutes: number, perDaySalary: number, shiftMinutes: number): number {
+  return Math.round(((totalMinutes * perDaySalary) / shiftMinutes) * 100) / 100;
+}
+
+export const STATUS_LABELS: Record<DayStatus, string> = {
+  P: "Present",
+  PL: "Late",
+  LE: "Left early",
+  HD: "Half day",
+  A: "Absent",
+  MP: "Missing punch",
+  WO: "Weekly off",
+  PH: "Public holiday",
+  NS: "No shift",
+};
+
+/** Paid-day value of a status. MP is held (0) until resolved. */
+export function paidValue(status: DayStatus): number {
+  switch (status) {
+    case "P":
+    case "PL":
+    case "LE":
+    case "PH":
+      return 1;
+    case "HD":
+      return 0.5;
+    default:
+      return 0;
+  }
+}

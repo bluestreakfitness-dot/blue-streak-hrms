@@ -1,0 +1,26 @@
+{
+  "serverUrl": "https://YOUR-HRMS-ADDRESS",
+  "token": "bsa_PASTE_THE_TOKEN_FROM_SETTINGS",
+  "pollSeconds": 180,
+  "startFrom": "2026-11-23",
+  "sql": {
+    "server": "localhost",
+    "instanceName": "SQLEXPRESS",
+    "database": "etimetracklite1",
+    "user": "hrms_reader",
+    "password": "CHANGE_ME",
+    "options": { "encrypt": false, "trustServerCertificate": true }
+  },
+  "logs": {
+    "tablePattern": "DeviceLogs_{M}_{YYYY}",
+    "idColumn": "DeviceLogId",
+    "userColumn": "UserId",
+    "timeColumn": "LogDate",
+    "deviceColumn": "DeviceId",
+    "monthsBack": 1
+  },
+  "directory": {
+    "enabled": true,
+    "query": "SELECT EmployeeCode AS code, EmployeeName AS name FROM Employees"
+  }
+}
