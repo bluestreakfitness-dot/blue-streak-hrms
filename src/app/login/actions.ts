@@ -11,7 +11,19 @@ export async function signInWithPassword(_: ActionState, form: FormData): Promis
   if (!id || !password) return { error: "Enter your employee ID (or email) and password." };
   const supabase = await createClient();
   const { error } = await supabase.auth.signInWithPassword({ email: loginEmailFor(id), password });
-  if (error) return { error: "That ID and password don't match. Ask HR to reset your password if you've forgotten it." };
+  if (error) {
+    // Say what went wrong when it isn't simply a wrong password, so setup problems are easy to spot.
+    if (error.code === "email_not_confirmed") {
+      return { error: "This login hasn't been confirmed yet. In Supabase, confirm the user (or re-add it with Auto confirm ticked)." };
+    }
+    if (error.status === 401 || /api key/i.test(error.message)) {
+      return { error: "The app can't talk to its database: the Supabase key in the hosting settings looks wrong." };
+    }
+    if (!error.status || error.status >= 500 || error.name === "AuthRetryableFetchError") {
+      return { error: "The app can't reach its database. Check the Supabase URL in the hosting settings." };
+    }
+    return { error: "That ID and password don't match. Ask HR to reset your password if you've forgotten it." };
+  }
   redirect("/");
 }
 
