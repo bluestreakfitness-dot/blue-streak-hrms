@@ -6,6 +6,7 @@ import type { ShiftTemplate } from "./attendance/engine";
 
 export type Branch = { id: string; code: string; name: string; brand: string; state: string; kind: string; is_active: boolean };
 export type Lookup = { id: string; name: string };
+export type Designation = Lookup & { department_id: string | null };
 export type Shift = ShiftTemplate & { id: string; name: string; branch_id: string | null; is_active: boolean };
 
 export async function listBranches(): Promise<Branch[]> {
@@ -19,13 +20,13 @@ export async function listLookups() {
   const [branches, departments, designations, shifts] = await Promise.all([
     listBranches(),
     supabase.from("departments").select("id, name").order("name"),
-    supabase.from("designations").select("id, name").order("name"),
+    supabase.from("designations").select("id, name, department_id").order("name"),
     supabase.from("shift_templates").select("*").eq("is_active", true).order("name"),
   ]);
   return {
     branches,
     departments: (departments.data ?? []) as Lookup[],
-    designations: (designations.data ?? []) as Lookup[],
+    designations: (designations.data ?? []) as Designation[],
     shifts: (shifts.data ?? []) as Shift[],
   };
 }
