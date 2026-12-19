@@ -38,7 +38,14 @@ export default async function ShiftsPage() {
               <form action={toggleShift}>
                 <input type="hidden" name="id" value={s.id} />
                 <input type="hidden" name="active" value={String(!s.is_active)} />
-                <button className="text-sm font-semibold text-slate-500">{s.is_active ? "Turn off" : "Turn on"}</button>
+                <button type="submit" role="switch" aria-checked={s.is_active}
+                  aria-label={`${s.name}: ${s.is_active ? "on, click to turn off" : "off, click to turn on"}`}
+                  className="flex flex-col items-center gap-1 text-sm font-semibold text-slate-500">
+                  <span>{s.is_active ? "Turn off" : "Turn on"}</span>
+                  <span className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${s.is_active ? "bg-emerald-500" : "bg-slate-300"}`}>
+                    <span className={`inline-block h-5 w-5 rounded-full bg-white shadow transition-transform ${s.is_active ? "translate-x-5" : "translate-x-0.5"}`} />
+                  </span>
+                </button>
               </form>
             </div>
             <details className="mt-2">
