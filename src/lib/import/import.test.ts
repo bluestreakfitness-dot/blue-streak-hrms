@@ -3,6 +3,8 @@ import { csvToGrid } from "./readFile";
 import { looksLikeFourPunch, parseFourPunch } from "./fourPunch";
 import { parseDateTime, parseRawLog } from "./rawLog";
 import type { Grid } from "./types";
+import { cycleByName } from "../attendance/cycle";
+import { addDays, parseISODate, weekday, type ISODate } from "../attendance/dates";
 
 // A cut-down copy of the eTimeTrack Lite four-punch layout, with made-up people.
 // Note the gaps in the Days row (merged cells) and the month change from 31 to 1.
@@ -52,8 +54,58 @@ describe("four-punch report", () => {
       "2025-12-29 21:05",
     ]);
   });
-  it("explains a file without a period", () => {
-    expect(() => parseFourPunch([["Days", "1 M"]])).toThrow(/report period/);
+});
+
+// eSSL "Work Duration Report (Four Punch)": no period line, only "23 F", "24 St"… in the Days row.
+function workDuration(start: ISODate, days: number): Grid {
+  const letters = ["S", "M", "T", "W", "Th", "F", "St"];
+  const dayCells = Array.from({ length: days }, (_, i) => {
+    const d = addDays(start, i);
+    return `${parseISODate(d).d} ${letters[weekday(d)]}`;
+  });
+  const times = (t: string) => dayCells.map((_, i) => (i === 0 || i === days - 1 ? t : null));
+  return [
+    ["Days", null, ...dayCells],
+    [],
+    ["Department:", null, null, null, "CC"],
+    ["Employee:", null, null, null, "6200 : Test Coach", null, "Total Work Duration: 145:45 Hrs."],
+    ["Status", null, ...dayCells.map(() => "P")],
+    ["InTime1", null, ...times("15:09")],
+    ["OutTime1", null, ...times("21:12")],
+    ["InTime2", null],
+    ["OutTime2", null],
+    ["Duration", null],
+    ["Shift", null, ...dayCells.map(() => "FS")],
+  ];
+}
+
+describe("work duration report (no dates)", () => {
+  const grid = workDuration("2026-10-23", 31);
+  const nov = cycleByName(2026, 11);
+
+  it("is recognised as a four-punch report", () => expect(looksLikeFourPunch(grid)).toBe(true));
+
+  it("uses the cycle HR picked", () => {
+    const r = parseFourPunch(grid, { cycle: nov });
+    expect([r.periodFrom, r.periodTo]).toEqual(["2026-10-23", "2026-11-22"]);
+    expect(r.employees).toEqual([{ enrolmentNo: "6200", name: "Test Coach", department: "CC" }]);
+    expect(r.punches.map((p) => `${p.date} ${p.hh}:${p.mm}`)).toEqual([
+      "2026-10-23 15:9", "2026-11-22 15:9", "2026-10-23 21:12", "2026-11-22 21:12",
+    ]);
+  });
+
+  it("refuses a cycle whose weekdays don't match", () => {
+    expect(() => parseFourPunch(grid, { cycle: cycleByName(2026, 10) })).toThrow(/weekdays in this file don't match/);
+  });
+
+  it("never guesses the cycle, but suggests the ones that fit", () => {
+    // The February 2026 cycle (from Fri 23 Jan) has the same weekdays as November 2026.
+    expect(() => parseFourPunch(grid, { today: "2026-12-19" }))
+      .toThrow(/Pick its salary cycle.*fit November 2026 \(23 Oct 2026 to 22 Nov 2026\) or February 2026/);
+  });
+
+  it("asks for the cycle when the Days row has no weekday letters", () => {
+    expect(() => parseFourPunch([["Days", "23", "24"], ["Employee:", "1 : A"], ["InTime1", "09:00"]])).toThrow(/Pick its salary cycle/);
   });
 });
 

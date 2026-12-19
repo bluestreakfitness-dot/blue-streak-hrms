@@ -8,10 +8,15 @@
 //   Employee: ... "6012 : Ankit"
 //   Status / InTime1 / OutTime1 / InTime2 / OutTime2 / Duration / Late By / Early By / OT / Shift
 //
+// eSSL's "Work Duration Report (Four Punch)" has the same blocks but no period line: the Days row
+// only gives day-of-month and a weekday letter ("23 F", "24 St"). Then the period comes from the
+// salary cycle HR picks on the import screen, checked against the weekday letters.
+//
 // Only the four punch rows are used. eSSL's own Status and Late By are ignored because every
 // employee sits on one eSSL shift ("FS"), so those figures are wrong; our engine recomputes them.
 
-import { addDays, parseISODate, toISODate, type ISODate } from "../attendance/dates";
+import { cycleForDate, shiftCycle, type SalaryCycle } from "../attendance/cycle";
+import { addDays, formatDate, parseISODate, todayIST, toISODate, weekday, type ISODate } from "../attendance/dates";
 import { cellText, parseTime, type Grid, type ParsedEmployee, type ParsedPunch, type ParseResult } from "./types";
 
 const MONTHS: Record<string, number> = {
@@ -37,7 +42,60 @@ export function looksLikeFourPunch(grid: Grid): boolean {
     || (grid.some((r) => label(r) === "intime1") && grid.some((r) => label(r) === "days"));
 }
 
-export function parseFourPunch(grid: Grid): ParseResult {
+// eSSL's weekday letters: S = Sunday, St = Saturday, T = Tuesday, Th = Thursday.
+const WEEKDAYS: Record<string, number> = { s: 0, su: 0, sun: 0, m: 1, mon: 1, t: 2, tu: 2, tue: 2, w: 3, wed: 3, th: 4, thu: 4, f: 5, fri: 5, st: 6, sa: 6, sat: 6 };
+
+// How many recent cycles to suggest for a date-less report.
+const RECENT_CYCLES = 12;
+
+type DayCol = { col: number; dom: number; wd?: number };
+
+function readDaysRow(row: Grid[number]): DayCol[] {
+  const out: DayCol[] = [];
+  for (let i = 1; i < row.length; i++) {
+    const m = cellText(row[i] ?? null).match(/^(\d{1,2})\b\s*([A-Za-z]*)/);
+    if (!m) continue;
+    const wd = WEEKDAYS[m[2].toLowerCase()];
+    out.push({ col: i, dom: Number(m[1]), wd });
+  }
+  return out;
+}
+
+/** Give each column a date, walking forward from `from`. Null if the days don't fit. */
+function placeDays(days: DayCol[], from: ISODate, to: ISODate | undefined, checkWeekdays: boolean) {
+  const colDate = new Map<number, ISODate>();
+  const skipped: number[] = [];
+  let cursor = from;
+  let mismatches = 0;
+  for (const { col, dom, wd } of days) {
+    let guard = 0;
+    while (parseISODate(cursor).d !== dom && guard < 40) {
+      cursor = addDays(cursor, 1);
+      guard++;
+    }
+    if (guard >= 40) return null;
+    if (to && cursor > to) {
+      skipped.push(dom);
+      continue;
+    }
+    if (checkWeekdays && wd !== undefined && weekday(cursor) !== wd) mismatches++;
+    colDate.set(col, cursor);
+    cursor = addDays(cursor, 1);
+  }
+  return { colDate, skipped, mismatches };
+}
+
+function cycleRange(c: SalaryCycle) {
+  return `${formatDate(c.start)} to ${formatDate(c.end)}`;
+}
+
+export type FourPunchOptions = {
+  /** Salary cycle HR picked on the import screen, used when the file has no period line. */
+  cycle?: SalaryCycle;
+  today?: ISODate;
+};
+
+export function parseFourPunch(grid: Grid, opts: FourPunchOptions = {}): ParseResult {
   const warnings: string[] = [];
   let periodFrom: ISODate | undefined;
   let periodTo: ISODate | undefined;
@@ -55,31 +113,44 @@ export function parseFourPunch(grid: Grid): ParseResult {
       company = firstValueAfter(row).split(/\s{2,}/)[0];
     }
   }
-  if (!periodFrom || !periodTo) {
-    throw new Error("Couldn't find the report period (for example \"Dec 23 2025 To Jan 22 2026\") in this file.");
-  }
-
-  // Map columns to dates using the "Days" row, walking forward from the period start.
   const daysRow = grid.find((r) => label(r) === "days");
   if (!daysRow) throw new Error("Couldn't find the \"Days\" row in this file.");
-  const colDate = new Map<number, ISODate>();
-  let cursor = periodFrom;
-  for (let i = 1; i < daysRow.length; i++) {
-    const m = cellText(daysRow[i] ?? null).match(/^(\d{1,2})\b/);
-    if (!m) continue;
-    const dom = Number(m[1]);
-    let guard = 0;
-    while (parseISODate(cursor).d !== dom && guard < 40) {
-      cursor = addDays(cursor, 1);
-      guard++;
+  const days = readDaysRow(daysRow);
+  if (days.length === 0) throw new Error("The \"Days\" row has no day numbers in it.");
+  const hasWeekdays = days.some((d) => d.wd !== undefined);
+
+  let placed: ReturnType<typeof placeDays>;
+  if (periodFrom && periodTo) {
+    if (opts.cycle && (opts.cycle.start !== periodFrom || opts.cycle.end !== periodTo)) {
+      warnings.push(`The file says ${formatDate(periodFrom)} to ${formatDate(periodTo)}, so the cycle you picked was not used.`);
     }
-    if (cursor > periodTo) {
-      warnings.push(`Day ${dom} falls outside the report period and was skipped.`);
-      continue;
+    placed = placeDays(days, periodFrom, periodTo, false);
+  } else if (opts.cycle) {
+    placed = placeDays(days, opts.cycle.start, opts.cycle.end, true);
+    if (!placed || placed.colDate.size === 0) {
+      throw new Error(`The days in this file don't fit the ${opts.cycle.name} cycle (${cycleRange(opts.cycle)}).`);
     }
-    colDate.set(i, cursor);
-    cursor = addDays(cursor, 1);
+    if (placed.mismatches > 0) {
+      throw new Error(`The weekdays in this file don't match the ${opts.cycle.name} cycle (${cycleRange(opts.cycle)}). Check which cycle the report is for.`);
+    }
+    periodFrom = opts.cycle.start;
+    periodTo = opts.cycle.end;
+  } else {
+    // No dates and no cycle picked. Never guess: weekday patterns repeat within a year, and a wrong
+    // guess would file punches on the wrong dates. Name the recent cycles that fit to help HR pick.
+    const latest = cycleForDate(opts.today ?? todayIST());
+    const fits = hasWeekdays
+      ? Array.from({ length: RECENT_CYCLES }, (_, n) => shiftCycle(latest, -n)).filter((c) => {
+        const p = placeDays(days, c.start, c.end, true);
+        return p && p.colDate.size > 0 && p.skipped.length === 0 && p.mismatches === 0;
+      })
+      : [];
+    const hint = fits.length ? ` Its weekdays fit ${fits.map((c) => `${c.name} (${cycleRange(c)})`).join(" or ")}.` : "";
+    throw new Error(`This report has no dates in it, only days of the month. Pick its salary cycle and import again.${hint}`);
   }
+  if (!placed) throw new Error("Couldn't line up the \"Days\" row with real dates.");
+  for (const dom of placed.skipped) warnings.push(`Day ${dom} falls outside the report period and was skipped.`);
+  const colDate = placed.colDate;
 
   const employees: ParsedEmployee[] = [];
   const punches: ParsedPunch[] = [];

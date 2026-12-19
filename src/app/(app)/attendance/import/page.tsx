@@ -1,6 +1,7 @@
 import { requireAdmin } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
-import { formatDate, toIST } from "@/lib/attendance/dates";
+import { formatDate, toIST, todayIST } from "@/lib/attendance/dates";
+import { cycleForDate, shiftCycle } from "@/lib/attendance/cycle";
 import { listBranches } from "@/lib/data";
 import { PageHeader } from "@/components/ui";
 import { ImportForm } from "./ImportForm";
@@ -15,17 +16,24 @@ export default async function ImportPage() {
     .select("id, file_name, source, period_from, period_to, rows_read, punches_inserted, punches_duplicate, created_at, branches(name)")
     .order("created_at", { ascending: false }).limit(15);
 
+  const current = cycleForDate(todayIST());
+  const cycles = Array.from({ length: 18 }, (_, n) => {
+    const c = shiftCycle(current, -n);
+    return { value: `${c.year}-${String(c.month).padStart(2, "0")}`, label: `${c.name} (${formatDate(c.start)} to ${formatDate(c.end)})` };
+  });
+
   return (
     <>
       <PageHeader title="Import attendance" back={{ href: "/attendance", label: "Attendance" }}
         subtitle="Back-fill history or fill a gap when a branch's Sync Agent was offline. Uploading the same file twice is safe." />
       <div className="grid gap-5 lg:grid-cols-[1fr_1fr]">
-        <ImportForm branches={branches} />
+        <ImportForm branches={branches} cycles={cycles} />
         <div className="space-y-4">
           <div className="card text-sm text-slate-600">
             <h2 className="mb-2 font-bold text-slate-900">Which files work</h2>
             <ul className="list-disc space-y-1 pl-5">
               <li><b>Monthly Status Report (Four Punch)</b> from eTimeTrack Lite, as .xlsx. The same file you use today.</li>
+              <li><b>Work Duration Report (Four Punch)</b> as .xlsx. It has no dates, so pick its salary cycle.</li>
               <li><b>A punch log</b> with one row per punch: an employee code column (EmployeeCode, UserId…) and a LogDate column, or separate Date and Time columns.</li>
               <li>Old .xls files: open in Excel and Save As .xlsx first.</li>
             </ul>

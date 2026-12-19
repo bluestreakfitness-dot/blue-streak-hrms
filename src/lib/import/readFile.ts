@@ -1,5 +1,5 @@
 import ExcelJS from "exceljs";
-import { looksLikeFourPunch, parseFourPunch } from "./fourPunch";
+import { looksLikeFourPunch, parseFourPunch, type FourPunchOptions } from "./fourPunch";
 import { parseRawLog } from "./rawLog";
 import type { Cell, Grid, ParseResult } from "./types";
 
@@ -66,7 +66,7 @@ export function csvToGrid(text: string): Grid {
   return rows.map((r) => r.map((c) => (c === "" ? null : c)));
 }
 
-export async function parseAttendanceFile(name: string, buf: ArrayBuffer): Promise<ParseResult> {
+export async function parseAttendanceFile(name: string, buf: ArrayBuffer, opts: FourPunchOptions = {}): Promise<ParseResult> {
   const lower = name.toLowerCase();
   let grid: Grid;
   if (lower.endsWith(".xlsx")) grid = await xlsxToGrid(buf);
@@ -74,5 +74,5 @@ export async function parseAttendanceFile(name: string, buf: ArrayBuffer): Promi
   else if (lower.endsWith(".xls")) {
     throw new Error("This is an old .xls file. Open it in Excel and use Save As > Excel Workbook (.xlsx), then upload that.");
   } else throw new Error("Upload an .xlsx or .csv file.");
-  return looksLikeFourPunch(grid) ? parseFourPunch(grid) : parseRawLog(grid);
+  return looksLikeFourPunch(grid) ? parseFourPunch(grid, opts) : parseRawLog(grid);
 }
