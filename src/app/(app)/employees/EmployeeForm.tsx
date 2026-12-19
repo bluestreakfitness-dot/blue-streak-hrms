@@ -1,11 +1,12 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import { Field } from "@/components/ui";
 import { FormMessage, SubmitButton } from "@/components/form";
 import { saveEmployee } from "./actions";
 
 type Opt = { id: string; name: string };
+type DesignationOpt = Opt & { department_id: string | null };
 type ShiftOpt = Opt & { summary: string; branch_id: string | null };
 
 export type EmployeeFormValues = Partial<Record<string, string | number | null>>;
@@ -16,12 +17,16 @@ export function EmployeeForm({ values, branches, departments, designations, shif
   values: EmployeeFormValues;
   branches: Opt[];
   departments: Opt[];
-  designations: Opt[];
+  designations: DesignationOpt[];
   shifts: ShiftOpt[];
   isNew: boolean;
 }) {
   const [state, action] = useActionState(saveEmployee, null);
   const v = (k: string) => (values[k] ?? "") as string;
+  const [department, setDepartment] = useState(v("department_id"));
+  const [designation, setDesignation] = useState(v("designation_id"));
+  // A department's own designations, plus any that belong to no department.
+  const designationChoices = designations.filter((d) => !d.department_id || (department !== "" && d.department_id === department));
 
   return (
     <form action={action} className="space-y-6">
@@ -52,15 +57,21 @@ export function EmployeeForm({ values, branches, departments, designations, shif
           </select>
         </Field>
         <Field label="Department">
-          <select name="department_id" className="input" defaultValue={v("department_id")}>
+          <select name="department_id" className="input" value={department}
+            onChange={(e) => {
+              const next = e.target.value;
+              setDepartment(next);
+              const current = designations.find((d) => d.id === designation);
+              if (current?.department_id && current.department_id !== next) setDesignation("");
+            }}>
             <option value="">—</option>
             {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
           </select>
         </Field>
-        <Field label="Designation" hint="Add more under Settings">
-          <select name="designation_id" className="input" defaultValue={v("designation_id")}>
+        <Field label="Designation" hint={department ? "Add more under Settings" : "Pick a department to see its designations"}>
+          <select name="designation_id" className="input" value={designation} onChange={(e) => setDesignation(e.target.value)}>
             <option value="">—</option>
-            {designations.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+            {designationChoices.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
           </select>
         </Field>
         <Field label="Employment type">

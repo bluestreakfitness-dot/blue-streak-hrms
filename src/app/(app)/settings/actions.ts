@@ -117,9 +117,13 @@ export async function addLookup(_: ActionState, form: FormData): Promise<ActionS
   if (!name) return { error: "Enter a name." };
   const supabase = await createClient();
   const row: Record<string, string | null> = { name };
-  if (table === "designations") row.department_id = String(form.get("department_id") ?? "") || null;
+  if (table === "designations") {
+    const dept = String(form.get("department_id") ?? "");
+    if (!dept) return { error: "Pick the department this designation belongs to." };
+    row.department_id = dept === "none" ? null : dept;
+  }
   const { error } = await supabase.from(table).insert(row);
-  if (error) return { error: error.message.includes("unique") ? `${name} already exists.` : error.message };
+  if (error) return { error: error.message.includes("unique") ? `${name} already exists${table === "designations" ? " in that department" : ""}.` : error.message };
   revalidatePath("/settings/lists");
   return { message: `${name} added.` };
 }
