@@ -82,6 +82,17 @@ describe("straight shift", () => {
   });
 });
 
+describe("6-hour shift (full day = whole shift)", () => {
+  const evening: ShiftTemplate = { kind: "straight", seg1_start: "15:00", seg1_end: "21:00" };
+  it("is a full day when in and out are within grace", () => {
+    expect(day(["15:09", "21:12"], evening).status).toBe("P");
+    expect(day(["15:14", "20:51"], evening).status).toBe("P");
+  });
+  it("is still HD when lateness goes past the grace", () => {
+    expect(day(["15:20", "21:05"], evening).status).toBe("HD");
+  });
+});
+
 describe("split shift", () => {
   it("both halves on time is P (8 h inside)", () => {
     const r = day(["05:58", "10:01", "16:55", "21:03"], split);

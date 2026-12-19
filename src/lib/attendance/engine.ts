@@ -4,6 +4,8 @@
 // Rules (decided by Vishal, Dec 2026):
 // - Punches within 3 minutes of each other are merged (double taps).
 // - Full day needs at least 6 h worked INSIDE shift timings; 3 to 6 h is HD; under 3 h is A.
+//   Minutes lost inside the grace (in up to 14 min late, out up to 9 min early) count as worked,
+//   so someone on a 6 h shift who arrives within grace still gets a full day.
 // - Late strike: in at shift start + 15 min or later. Early strike: out 10 min or more before end.
 //   Strike minutes are counted from the shift start (or to the shift end), not from the grace.
 // - Split shifts: each half's start and end are checked, so a day can have two late strikes.
@@ -37,6 +39,7 @@ export type SegmentResult = {
   in: number | null;
   out: number | null;
   insideMin: number;
+  graceMin: number; // minutes late/early within the grace, credited towards full-day hours
   lateMin: number; // > 0 only when it is a strike
   earlyMin: number; // > 0 only when it is a strike
 };
@@ -125,10 +128,16 @@ export function evaluateDay({ date, punches, shift, isWeeklyOff, isHoliday }: Ev
     const insideMin = inT !== null && outT !== null ? overlap(inT, outT, segment.start, segment.end) : 0;
     const late = inT !== null && inT - segment.start >= lateGrace ? inT - segment.start : 0;
     const early = outT !== null && segment.end - outT >= earlyGrace ? segment.end - outT : 0;
-    return { segment, punches: ps, in: inT, out: outT, insideMin, lateMin: late, earlyMin: early };
+    // Lateness or early leaving within the grace isn't held against the hours.
+    const graceMin = insideMin > 0
+      ? (inT !== null && late === 0 ? Math.max(0, inT - segment.start) : 0)
+        + (outT !== null && early === 0 ? Math.max(0, segment.end - outT) : 0)
+      : 0;
+    return { segment, punches: ps, in: inT, out: outT, insideMin, graceMin, lateMin: late, earlyMin: early };
   });
 
   const insideMin = segments.reduce((s, r) => s + r.insideMin, 0);
+  const creditedMin = Math.min(shiftLen, insideMin + segments.reduce((s, r) => s + r.graceMin, 0));
   const result = (status: DayStatus, reason: string, strikes = false): DayResult => ({
     date,
     status,
@@ -152,8 +161,8 @@ export function evaluateDay({ date, punches, shift, isWeeklyOff, isHoliday }: Ev
   if (segments.length > 1 && attended.length === 1) {
     return result("HD", "Missed one half of the split shift");
   }
-  if (insideMin < halfDay) return result("A", `Only ${fmtDur(insideMin)} inside shift (under ${fmtDur(halfDay)})`);
-  if (insideMin < fullDay) return result("HD", `${fmtDur(insideMin)} inside shift (under ${fmtDur(fullDay)})`);
+  if (creditedMin < halfDay) return result("A", `Only ${fmtDur(insideMin)} inside shift (under ${fmtDur(halfDay)})`);
+  if (creditedMin < fullDay) return result("HD", `${fmtDur(insideMin)} inside shift (under ${fmtDur(fullDay)})`);
 
   const lateTotal = segments.reduce((s, r) => s + r.lateMin, 0);
   const earlyTotal = segments.reduce((s, r) => s + r.earlyMin, 0);
