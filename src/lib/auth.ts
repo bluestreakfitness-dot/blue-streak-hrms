@@ -20,10 +20,15 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser> => {
   const claims = data?.claims;
   if (!claims?.sub) redirect("/login");
 
-  const [{ data: appUser }, { data: emp }] = await Promise.all([
+  const [{ data: appUser, error: roleError }, { data: emp }] = await Promise.all([
     supabase.from("app_users").select("role, branch_ids, display_name").eq("user_id", claims.sub).maybeSingle(),
     supabase.from("employees").select("id, full_name").eq("user_id", claims.sub).maybeSingle(),
   ]);
+  if (roleError) {
+    // Usually missing table grants (see supabase/migrations/*_api_grants.sql), not a missing role.
+    console.error("Couldn't read app_users:", roleError.message);
+    redirect("/login?error=db-access");
+  }
   if (!appUser) redirect("/login?error=no-access");
 
   return {
