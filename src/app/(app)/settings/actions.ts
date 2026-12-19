@@ -24,6 +24,7 @@ const shiftSchema = z.object({
   early_grace_min: z.coerce.number().int().min(0).max(120),
   full_day_min: z.coerce.number().int().min(30).max(720),
   half_day_min: z.coerce.number().int().min(0).max(720),
+  session_based: z.boolean(),
 });
 
 export async function saveShift(_: ActionState, form: FormData): Promise<ActionState> {
@@ -31,7 +32,7 @@ export async function saveShift(_: ActionState, form: FormData): Promise<ActionS
   const raw = Object.fromEntries(form.entries()) as Record<string, string>;
   raw.full_day_min = String(Math.round(Number(raw.full_day_hours || 6) * 60));
   raw.half_day_min = String(Math.round(Number(raw.half_day_hours || 3) * 60));
-  const p = shiftSchema.safeParse(raw);
+  const p = shiftSchema.safeParse({ ...raw, session_based: raw.session_based === "on" });
   if (!p.success) return { error: p.error.issues[0].message };
   const s = p.data;
   if (s.kind === "straight") {

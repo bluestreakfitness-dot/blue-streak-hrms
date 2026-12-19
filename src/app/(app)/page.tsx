@@ -121,7 +121,7 @@ async function EmployeeHome({ user }: { user: CurrentUser }) {
     let n = 0;
     for (const d of [...days].reverse()) {
       if (d.pending) continue;
-      if (d.status === "WO" || d.status === "PH") continue;
+      if (d.status === "WO" || d.status === "PH" || d.status === "NC") continue;
       if (d.status === "P") n++;
       else break;
     }

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { cycleByName, cycleForDate, cycleLabel, shiftCycle, workingDays } from "./cycle";
 import { fromIST, timeToMinutes as t, toIST } from "./dates";
 import { computeDays, summarise } from "./compute";
-import { evaluateDay, mergePunches, strikeDeductionRupees, strikeLedger, type ShiftTemplate } from "./engine";
+import { evaluateClassDay, evaluateDay, mergePunches, strikeDeductionRupees, strikeLedger, type ShiftTemplate } from "./engine";
 
 const early: ShiftTemplate = { kind: "straight", seg1_start: "06:00", seg1_end: "14:00" };
 const split: ShiftTemplate = {
@@ -181,5 +181,59 @@ describe("computeDays", () => {
     expect(s.paidDays).toBe(2);
     expect(s.counts.A).toBe(1);
     expect(s.counts.MP).toBe(0); // today is not final
+  });
+});
+
+describe("salaried instructor (class sessions)", () => {
+  const sessions: ShiftTemplate = {
+    kind: "split", seg1_start: "06:00", seg1_end: "06:45", seg2_start: "18:00", seg2_end: "19:00", session_based: true,
+  };
+  it("both sessions = full day, hours ignored", () => {
+    expect(day(["05:58", "06:46", "17:59", "19:01"], sessions).status).toBe("P");
+  });
+  it("one session = half day, none = absent", () => {
+    expect(day(["05:58", "06:46"], sessions).status).toBe("HD");
+    expect(day([], sessions).status).toBe("A");
+  });
+  it("late past grace is a strike", () => {
+    const d = day(["06:20", "06:46", "18:00", "19:00"], sessions);
+    expect(d.status).toBe("PL");
+    expect(d.lateStrikes).toEqual([20]);
+  });
+});
+
+describe("per-class instructor", () => {
+  const yogaAM = { id: "a", name: "Morning yoga", start: "06:00", end: "06:45", rate: 500 };
+  const yogaPM = { id: "b", name: "Evening yoga", start: "19:00", end: "20:00", rate: 350 };
+  const cls = (punches: string[], classes = [yogaAM, yogaPM]) =>
+    evaluateClassDay({ date: "2026-12-06", punches: punches.map(t), classes });
+
+  it("pays each class taken", () => {
+    const d = cls(["05:55", "06:47", "18:58", "20:02"]);
+    expect(d.status).toBe("P");
+    expect(d.classPay).toBe(850);
+  });
+  it("pays only the classes taken", () => {
+    const d = cls(["18:58", "20:02"]);
+    expect(d.status).toBe("HD");
+    expect(d.classPay).toBe(350);
+    expect(d.reason).toBe("Morning yoga missed · Evening yoga taken");
+  });
+  it("counts a late class as taken, with a strike", () => {
+    const d = cls(["06:16", "06:45"], [yogaAM]);
+    expect(d.status).toBe("PL");
+    expect(d.lateStrikes).toEqual([16]);
+    expect(d.classPay).toBe(500);
+  });
+  it("doesn't pay a class with less than half of it attended", () => {
+    const d = cls(["06:30", "06:45"], [yogaAM]);
+    expect(d.status).toBe("A");
+    expect(d.classPay).toBe(0);
+  });
+  it("holds a class with one punch for correction", () => {
+    expect(cls(["05:59"], [yogaAM]).status).toBe("MP");
+  });
+  it("marks days without a class", () => {
+    expect(cls([], []).status).toBe("NC");
   });
 });

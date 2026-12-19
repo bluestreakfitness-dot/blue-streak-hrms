@@ -1,6 +1,6 @@
 import "server-only";
 import { createClient } from "./supabase/server";
-import { computeDays, summarise } from "./attendance/compute";
+import { computeDays, summarise, type ScheduledClass } from "./attendance/compute";
 import { addDays, fromIST, todayIST, type ISODate } from "./attendance/dates";
 import type { ShiftTemplate } from "./attendance/engine";
 
@@ -52,10 +52,30 @@ type EmployeeForAttendance = {
   shift_template_id: string | null;
 };
 
+type ScheduleRow = { id: string; employee_id: string; name: string; start_time: string; end_time: string; days: number[] };
+
+/** Active classes of per-class instructors, with rates where the viewer may see pay (else 0). */
+export async function instructorClasses(employeeIds: string[]): Promise<Map<string, ScheduledClass[]>> {
+  const out = new Map<string, ScheduledClass[]>();
+  if (employeeIds.length === 0) return out;
+  const supabase = await createClient();
+  const [{ data: sched }, { data: rates }] = await Promise.all([
+    supabase.from("instructor_class_schedule").select("id, employee_id, name, start_time, end_time, days").in("employee_id", employeeIds),
+    supabase.from("instructor_classes").select("id, rate").in("employee_id", employeeIds).eq("is_active", true),
+  ]);
+  const rate = new Map((rates ?? []).map((r) => [r.id as string, Number(r.rate)]));
+  for (const c of (sched ?? []) as ScheduleRow[]) {
+    const list = out.get(c.employee_id) ?? [];
+    list.push({ id: c.id, name: c.name, start: c.start_time.slice(0, 5), end: c.end_time.slice(0, 5), days: c.days, rate: rate.get(c.id) ?? 0 });
+    out.set(c.employee_id, list);
+  }
+  return out;
+}
+
 export async function employeeAttendance(emp: EmployeeForAttendance, from: ISODate, to: ISODate) {
   const supabase = await createClient();
   const range = istRange(from, to);
-  const [punches, holidays, shift] = await Promise.all([
+  const [punches, holidays, shift, classes] = await Promise.all([
     supabase.from("employee_punches").select("punched_at").eq("employee_id", emp.id)
       .gte("punched_at", range.gte).lt("punched_at", range.lt).order("punched_at").limit(5000),
     supabase.from("holidays").select("holiday_date").eq("branch_id", emp.branch_id)
@@ -63,7 +83,9 @@ export async function employeeAttendance(emp: EmployeeForAttendance, from: ISODa
     emp.shift_template_id
       ? supabase.from("shift_templates").select("*").eq("id", emp.shift_template_id).maybeSingle()
       : Promise.resolve({ data: null }),
+    instructorClasses([emp.id]),
   ]);
+  const myClasses = classes.get(emp.id) ?? null;
   const days = computeDays({
     from,
     to,
@@ -74,6 +96,7 @@ export async function employeeAttendance(emp: EmployeeForAttendance, from: ISODa
     holidays: new Set((holidays.data ?? []).map((h) => h.holiday_date as string)),
     joinDate: emp.date_of_joining,
     exitDate: emp.exit_date,
+    classes: myClasses,
   });
-  return { days, summary: summarise(days), shift: (shift.data as Shift | null) ?? null };
+  return { days, summary: summarise(days), shift: (shift.data as Shift | null) ?? null, classes: myClasses };
 }

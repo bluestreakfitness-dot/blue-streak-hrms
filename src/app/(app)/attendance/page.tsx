@@ -2,8 +2,8 @@ import Link from "next/link";
 import { requireRole } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { addDays, formatDate, minutesToTime, todayIST, toIST, weekday } from "@/lib/attendance/dates";
-import { evaluateDay, STATUS_LABELS, type DayStatus, type ShiftTemplate } from "@/lib/attendance/engine";
-import { istRange, listBranches } from "@/lib/data";
+import { evaluateClassDay, evaluateDay, STATUS_LABELS, type DayStatus, type ShiftTemplate } from "@/lib/attendance/engine";
+import { instructorClasses, istRange, listBranches } from "@/lib/data";
 import { isAdminRole } from "@/lib/roles";
 import { EmptyState, PageHeader, StatusChip } from "@/components/ui";
 
@@ -33,6 +33,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/atten
     supabase.from("holidays").select("name").eq("branch_id", branchId).eq("holiday_date", date).maybeSingle(),
   ]);
 
+  const classesByEmp = await instructorClasses((emps ?? []).map((e) => e.id));
   const byEmp = new Map<string, number[]>();
   for (const p of punches ?? []) {
     const list = byEmp.get(p.employee_id) ?? [];
@@ -43,13 +44,16 @@ export default async function AttendancePage({ searchParams }: PageProps<"/atten
     .filter((e) => e.date_of_joining <= date && (!e.exit_date || e.exit_date >= date))
     .map((e) => {
       const ps = (byEmp.get(e.id) ?? []).sort((a, b) => a - b);
-      const r = evaluateDay({
-        date,
-        punches: ps,
-        shift: (e.shift_templates as unknown as ShiftTemplate | null) ?? null,
-        isWeeklyOff: weekday(date) === e.weekly_off,
-        isHoliday: Boolean(hol),
-      });
+      const classes = classesByEmp.get(e.id);
+      const r = classes
+        ? evaluateClassDay({ date, punches: ps, classes: classes.filter((c) => c.days.includes(weekday(date))) })
+        : evaluateDay({
+          date,
+          punches: ps,
+          shift: (e.shift_templates as unknown as ShiftTemplate | null) ?? null,
+          isWeeklyOff: weekday(date) === e.weekly_off,
+          isHoliday: Boolean(hol),
+        });
       const pending = date === today && (r.status === "A" || r.status === "MP");
       return { e, ps, r, pending };
     });

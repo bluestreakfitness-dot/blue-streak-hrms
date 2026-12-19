@@ -5,14 +5,15 @@ import { createClient } from "@/lib/supabase/server";
 import { cycleByName, cycleForDate, cycleLabel, shiftCycle, workingDays } from "@/lib/attendance/cycle";
 import { daysBetweenInclusive, formatDate, minutesToTime, todayIST, weekday } from "@/lib/attendance/dates";
 import { STATUS_LABELS, fmtDur, type DayStatus } from "@/lib/attendance/engine";
-import { employeeAttendance, shiftSummary } from "@/lib/data";
+import { employeeAttendance, listBranches, shiftSummary } from "@/lib/data";
 import { isAdminRole, seesPay } from "@/lib/roles";
 import { Avatar } from "@/components/Avatar";
 import { ActionForm } from "@/components/ActionForm";
 import { Field, PageHeader, Pill, StatusChip, STATUS_STYLE } from "@/components/ui";
-import { addEsslId, markExit, removeEsslId, requestSalary, setLoginPassword } from "../actions";
+import { addClass, addEsslId, markExit, removeClass, removeEsslId, requestSalary, setLoginPassword } from "../actions";
 
 const LEGEND: DayStatus[] = ["P", "PL", "LE", "HD", "A", "MP", "WO", "PH"];
+const WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const inr = (n: number) => `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 
 export default async function EmployeePage({ params, searchParams }: PageProps<"/employees/[id]">) {
@@ -34,12 +35,15 @@ export default async function EmployeePage({ params, searchParams }: PageProps<"
   const cycle = cycleParam ? cycleByName(Number(cycleParam.slice(0, 4)), Number(cycleParam.slice(5))) : cycleForDate(today);
   const cycleKey = (c: { year: number; month: number }) => `${c.year}-${String(c.month).padStart(2, "0")}`;
 
-  const [{ days, summary, shift }, essl, salaries, priv] = await Promise.all([
+  const [{ days, summary, shift, classes }, essl, salaries, priv, branches] = await Promise.all([
     employeeAttendance(emp, cycle.start, cycle.end),
     supabase.from("employee_essl_ids").select("id, enrolment_no, branch_id, branches(name)").eq("employee_id", id),
     pay ? supabase.from("salary_versions").select("*").eq("employee_id", id).order("effective_from", { ascending: false }) : Promise.resolve({ data: [] }),
     pay ? supabase.from("employee_private").select("*").eq("employee_id", id).maybeSingle() : Promise.resolve({ data: null }),
+    listBranches(),
   ]);
+  const perClass = Boolean(classes?.length);
+  const isInstructor = emp.employment_type === "instructor";
   const byDate = new Map(days.map((d) => [d.date, d]));
   const todayRow = byDate.get(today);
   const wd = workingDays(cycle, emp.weekly_off);
@@ -106,13 +110,22 @@ export default async function EmployeePage({ params, searchParams }: PageProps<"
           })}
         </div>
         <div className="mx-auto mt-3 flex max-w-xl flex-wrap justify-center gap-1.5">
-          {LEGEND.map((s) => (
+          {(perClass ? [...LEGEND.filter((s) => s !== "WO" && s !== "PH"), "NC" as DayStatus] : LEGEND).map((s) => (
             <span key={s} className="flex items-center gap-1 text-[11px] text-slate-500"><StatusChip status={s} />{STATUS_LABELS[s]}</span>
           ))}
         </div>
 
         <dl className="mt-4 grid grid-cols-3 gap-2 text-center sm:grid-cols-6">
-          {[
+          {(perClass ? [
+            ["Classes scheduled", summary.classesScheduled],
+            ["Classes taken", summary.classesTaken],
+            ["Missed", summary.classesScheduled - summary.classesTaken],
+            ["Missing punch", summary.counts.MP],
+            ["Late strikes", summary.lateStrikes],
+            ["Early strikes", summary.earlyStrikes],
+            ["Minutes to deduct", summary.deductibleMinutes],
+            ...(pay ? [["Class pay so far", inr(summary.classPay)]] : []),
+          ] : [
             ["Working days", wd],
             ["Paid days", summary.paidDays],
             ["P", summary.counts.P + summary.counts.PL + summary.counts.LE],
@@ -124,15 +137,16 @@ export default async function EmployeePage({ params, searchParams }: PageProps<"
             ["Minutes to deduct", summary.deductibleMinutes],
             ["Worked on off day", summary.workedOnOff],
             ...(pay && perDay ? [["Per day", inr(Math.round(perDay * 100) / 100)], ["Earned so far", inr(Math.round(perDay * summary.paidDays))]] : []),
-          ].map(([k, v]) => (
+          ]).map(([k, v]) => (
             <div key={String(k)} className="rounded-xl bg-slate-50 p-2">
               <dt className="text-[11px] font-semibold text-slate-500">{k}</dt>
               <dd className="text-lg font-extrabold">{v}</dd>
             </div>
           ))}
         </dl>
-        {!shift && <p className="mt-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-800">No shift assigned, so days can't be judged yet.{admin && <> <Link href={`/employees/${id}/edit`} className="font-semibold underline">Assign a shift</Link>.</>}</p>}
-        {pay && perDay && <p className="mt-2 text-xs text-slate-500">Earned so far is an estimate before strike deductions, leave and adjustments. Payroll comes in the next phase.</p>}
+        {!shift && !perClass && <p className="mt-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-800">No shift assigned, so days can't be judged yet.{admin && <> <Link href={`/employees/${id}/edit`} className="font-semibold underline">Assign a shift</Link>.</>}</p>}
+        {pay && perClass && <p className="mt-2 text-xs text-slate-500">Class pay so far = classes taken × each class&apos;s rate, before strike deductions. Payroll comes in the next phase.</p>}
+        {pay && perDay && !perClass && <p className="mt-2 text-xs text-slate-500">Earned so far is an estimate before strike deductions, leave and adjustments. Payroll comes in the next phase.</p>}
 
         <details className="mt-4">
           <summary className="cursor-pointer text-sm font-semibold text-brand-600">Day by day punches</summary>
@@ -141,7 +155,7 @@ export default async function EmployeePage({ params, searchParams }: PageProps<"
               <li key={d.date} id={`d-${d.date}`} className="flex items-start justify-between gap-3 py-2 text-sm">
                 <div>
                   <p className="font-semibold">{formatDate(d.date)}</p>
-                  <p className="text-xs text-slate-500">{d.reason}{d.insideMin > 0 && ` · ${fmtDur(d.insideMin)} inside shift`}</p>
+                  <p className="text-xs text-slate-500">{d.reason}{d.insideMin > 0 && !d.reason.includes("inside") && ` · ${fmtDur(d.insideMin)} inside ${d.classes ? "classes" : "shift"}`}</p>
                 </div>
                 <div className="flex items-center gap-2 text-right text-xs text-slate-600">
                   <span>{d.punchTimes.map(minutesToTime).join(" · ") || "—"}</span>
@@ -159,7 +173,7 @@ export default async function EmployeePage({ params, searchParams }: PageProps<"
           <dl className="mt-3 grid grid-cols-2 gap-3 text-sm">
             <Info k="Joined" v={formatDate(emp.date_of_joining)} />
             <Info k="Probation ends" v={formatDate(emp.probation_end_date)} />
-            <Info k="Shift" v={shift ? `${shift.name} (${shiftSummary(shift)})` : "—"} />
+            <Info k="Shift" v={perClass ? "Paid per class (see Classes)" : shift ? `${shift.name} (${shiftSummary(shift)})` : "—"} />
             <Info k="Weekly off" v={["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][emp.weekly_off]} />
             <Info k="Notice period" v={`${emp.notice_period_days} days`} />
             <Info k="Reports to" v={emp.reporting?.full_name ?? "—"} />
@@ -199,6 +213,59 @@ export default async function EmployeePage({ params, searchParams }: PageProps<"
             </ActionForm>
           )}
         </section>
+
+        {isInstructor && (pay || admin) && (
+          <section className="card">
+            <h2 className="font-bold">Classes</h2>
+            <p className="text-xs text-slate-500">
+              For instructors paid per class. Each class taken earns its rate; late past 15 min or leaving 10 min early is a strike.
+              Leave empty for a salaried instructor and give them a shift with Class sessions ticked instead.
+            </p>
+            <ul className="mt-3 space-y-2 text-sm">
+              {(classes ?? []).map((c) => (
+                <li key={c.id} className="flex items-center justify-between gap-2 rounded-xl bg-slate-50 px-3 py-2">
+                  <span>
+                    <b>{c.name}</b> {c.start}–{c.end}{pay && <> · {inr(c.rate)} a class</>}
+                    <span className="block text-xs text-slate-500">{c.days.length === 7 ? "Every day" : c.days.map((d) => WD[d]).join(", ")}</span>
+                  </span>
+                  {admin && (
+                    <form action={removeClass}>
+                      <input type="hidden" name="id" value={c.id} />
+                      <input type="hidden" name="employee_id" value={id} />
+                      <button className="text-xs font-semibold text-rose-600">Remove</button>
+                    </form>
+                  )}
+                </li>
+              ))}
+              {!perClass && <li className="text-slate-500">No classes yet.</li>}
+            </ul>
+            {admin && (
+              <details className="mt-3">
+                <summary className="cursor-pointer text-sm font-semibold text-brand-600">Add a class</summary>
+                <ActionForm action={addClass} submit="Add class" className="mt-3 grid gap-3 sm:grid-cols-2">
+                  <input type="hidden" name="employee_id" value={id} />
+                  <Field label="Class"><input name="name" placeholder="Morning yoga" className="input" required /></Field>
+                  <Field label="Branch">
+                    <select name="branch_id" className="input" defaultValue={emp.branch_id} required>
+                      {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                    </select>
+                  </Field>
+                  <Field label="Starts"><input type="time" name="start_time" className="input" required /></Field>
+                  <Field label="Ends"><input type="time" name="end_time" className="input" required /></Field>
+                  <Field label="Rate per class (₹)"><input type="number" name="rate" min={0} className="input" required /></Field>
+                  <fieldset className="sm:col-span-2">
+                    <legend className="label">Runs on</legend>
+                    <div className="flex flex-wrap gap-3 text-sm">
+                      {WD.map((d, i) => (
+                        <label key={d} className="flex items-center gap-1"><input type="checkbox" name="days" value={i} defaultChecked={i !== 0} />{d}</label>
+                      ))}
+                    </div>
+                  </fieldset>
+                </ActionForm>
+              </details>
+            )}
+          </section>
+        )}
 
         {pay && (
           <section className="card">
