@@ -36,6 +36,7 @@ export const STATUS_STYLE: Record<DayStatus, string> = {
   WO: "bg-slate-100 text-slate-500 ring-slate-200",
   PH: "bg-violet-100 text-violet-800 ring-violet-200",
   NS: "bg-slate-100 text-slate-400 ring-slate-200",
+  NC: "bg-slate-50 text-slate-400 ring-slate-200",
 };
 
 export function StatusChip({ status, className = "" }: { status: DayStatus; className?: string }) {

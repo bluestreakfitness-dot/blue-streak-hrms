@@ -15,6 +15,12 @@
 // - A day that is HD or A is not also a strike.
 // - A half with a single punch is MP (missing punch), held for review and never auto-paid.
 // - Sundays (weekly off) and branch holidays: WO / PH; working on them is flagged for extra pay.
+// - Class-session shifts (salaried group class instructors): hours are ignored. Every session
+//   attended = full day, some = HD, none = A. Late/early strikes apply as usual.
+// - Per-class instructors: each scheduled class is attended or missed; pay = attended x rate.
+//   A class counts if at least half of it was spent inside. Late/early strikes count on every
+//   attended class. Sundays and holidays are ordinary class days.
+//   Decided by Vishal on 2026-12-19.
 
 import { timeToMinutes, type ISODate } from "./dates";
 
@@ -28,10 +34,15 @@ export type ShiftTemplate = {
   early_grace_min?: number;
   full_day_min?: number;
   half_day_min?: number;
+  /** Class sessions: full day = every session attended, hours ignored. */
+  session_based?: boolean;
 };
 
-export type DayStatus = "P" | "PL" | "LE" | "HD" | "A" | "MP" | "WO" | "PH" | "NS";
-// NS = no shift assigned yet, so the engine can't judge the day.
+/** One scheduled class of a per-class instructor. */
+export type ClassSlot = { id: string; name: string; start: string; end: string; rate: number };
+
+export type DayStatus = "P" | "PL" | "LE" | "HD" | "A" | "MP" | "WO" | "PH" | "NS" | "NC";
+// NS = no shift assigned yet, so the engine can't judge the day. NC = no class scheduled (per-class instructors).
 
 export type Segment = { start: number; end: number };
 
@@ -81,11 +92,15 @@ function overlap(a1: number, a2: number, b1: number, b2: number): number {
   return Math.max(0, Math.min(a2, b2) - Math.max(a1, b1));
 }
 
-/** Assigns each punch to the nearest half of a split shift (boundary = midpoint of the break). */
+/** Assigns each punch to its block (boundaries = midpoints of the breaks). Blocks must be in time order. */
 function assignToSegments(punches: number[], segs: Segment[]): number[][] {
-  if (segs.length === 1) return [punches];
-  const boundary = (segs[0].end + segs[1].start) / 2;
-  return [punches.filter((p) => p < boundary), punches.filter((p) => p >= boundary)];
+  const out: number[][] = segs.map(() => []);
+  for (const p of punches) {
+    let i = 0;
+    while (i < segs.length - 1 && p >= (segs[i].end + segs[i + 1].start) / 2) i++;
+    out[i].push(p);
+  }
+  return out;
 }
 
 export type EvaluateInput = {
@@ -164,17 +179,72 @@ export function evaluateDay({ date, punches, shift, isWeeklyOff, isHoliday }: Ev
   }
 
   const attended = segments.filter((s) => s.insideMin > 0);
-  if (segments.length > 1 && attended.length === 1) {
+  if (shift.session_based) {
+    if (attended.length === 0) return result("A", "No session attended");
+    if (attended.length < segments.length) return result("HD", `Attended ${attended.length} of ${segments.length} sessions`);
+  } else if (segments.length > 1 && attended.length === 1) {
     return result("HD", "Missed one half of the split shift");
   }
-  if (creditedMin < halfDay) return result("A", `Only ${fmtDur(insideMin)} inside shift (under ${fmtDur(halfDay)})`);
-  if (creditedMin < fullDay) return result("HD", `${fmtDur(insideMin)} inside shift (under ${fmtDur(fullDay)})`);
+  if (!shift.session_based && creditedMin < halfDay) return result("A", `Only ${fmtDur(insideMin)} inside shift (under ${fmtDur(halfDay)})`);
+  if (!shift.session_based && creditedMin < fullDay) return result("HD", `${fmtDur(insideMin)} inside shift (under ${fmtDur(fullDay)})`);
 
   const lateTotal = segments.reduce((s, r) => s + r.lateMin, 0);
   const earlyTotal = segments.reduce((s, r) => s + r.earlyMin, 0);
   if (lateTotal > 0) return result("PL", `In ${lateTotal} min late`, true);
   if (earlyTotal > 0) return result("LE", `Out ${earlyTotal} min early`, true);
   return result("P", `${fmtDur(insideMin)} inside shift`);
+}
+
+export type ClassResult = { slot: ClassSlot; in: number | null; out: number | null; attended: boolean; lateMin: number; earlyMin: number };
+export type ClassDayResult = DayResult & { classes: ClassResult[]; classPay: number };
+
+const CLASS_GRACE = { late: 15, early: 10 };
+
+/** A per-class instructor's day: which of the day's classes were taken, and what they earn. */
+export function evaluateClassDay({ date, punches, classes }: { date: ISODate; punches: number[]; classes: ClassSlot[] }): ClassDayResult {
+  const merged = mergePunches(punches);
+  const slots = [...classes].sort((a, b) => timeToMinutes(a.start) - timeToMinutes(b.start));
+  const empty = { date, insideMin: 0, segments: [], lateStrikes: [], earlyStrikes: [], workedOnOff: false, classes: [], classPay: 0 };
+  if (slots.length === 0) {
+    return { ...empty, status: "NC", reason: merged.length ? "Punched, but no class is scheduled today" : "No class scheduled" };
+  }
+  const segs = slots.map((c) => ({ start: timeToMinutes(c.start), end: timeToMinutes(c.end) }));
+  const groups = assignToSegments(merged, segs);
+  const segments: SegmentResult[] = [];
+  const results: ClassResult[] = slots.map((slot, i) => {
+    const seg = segs[i];
+    const ps = groups[i];
+    const inT = ps.length >= 1 ? ps[0] : null;
+    const outT = ps.length >= 2 ? ps[ps.length - 1] : null;
+    const inside = inT !== null && outT !== null ? overlap(inT, outT, seg.start, seg.end) : 0;
+    const attended = inside * 2 >= seg.end - seg.start;
+    const late = attended && inT! - seg.start >= CLASS_GRACE.late ? inT! - seg.start : 0;
+    const early = attended && seg.end - outT! >= CLASS_GRACE.early ? seg.end - outT! : 0;
+    segments.push({ segment: seg, punches: ps, in: inT, out: outT, insideMin: inside, graceMin: 0, lateMin: late, earlyMin: early });
+    return { slot, in: inT, out: outT, attended, lateMin: late, earlyMin: early };
+  });
+  const taken = results.filter((r) => r.attended);
+  const single = results.find((r) => r.in !== null && r.out === null);
+  const status: DayStatus = single ? "MP"
+    : taken.length === 0 ? "A"
+    : taken.length < results.length ? "HD"
+    : taken.some((r) => r.lateMin > 0) ? "PL"
+    : taken.some((r) => r.earlyMin > 0) ? "LE"
+    : "P";
+  const reason = single
+    ? `Only one punch for ${single.slot.name}: needs a correction`
+    : results.map((r) => `${r.slot.name} ${r.attended ? (r.lateMin ? `${r.lateMin} min late` : "taken") : "missed"}`).join(" · ");
+  return {
+    ...empty,
+    status,
+    reason,
+    insideMin: segments.reduce((s, r) => s + r.insideMin, 0),
+    segments,
+    lateStrikes: taken.filter((r) => r.lateMin > 0).map((r) => r.lateMin),
+    earlyStrikes: taken.filter((r) => r.earlyMin > 0).map((r) => r.earlyMin),
+    classes: results,
+    classPay: taken.reduce((s, r) => s + Number(r.slot.rate), 0),
+  };
 }
 
 export function fmtDur(min: number): string {
@@ -228,6 +298,7 @@ export const STATUS_LABELS: Record<DayStatus, string> = {
   WO: "Weekly off",
   PH: "Public holiday",
   NS: "No shift",
+  NC: "No class",
 };
 
 /** Paid-day value of a status. MP is held (0) until resolved. */

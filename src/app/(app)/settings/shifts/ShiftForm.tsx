@@ -18,6 +18,7 @@ export type ShiftValues = {
   early_grace_min?: number;
   full_day_min?: number;
   half_day_min?: number;
+  session_based?: boolean;
 };
 
 export function ShiftForm({ values = {}, branches }: { values?: ShiftValues; branches: { id: string; name: string }[] }) {
@@ -56,6 +57,10 @@ export function ShiftForm({ values = {}, branches }: { values?: ShiftValues; bra
         <Field label="Full day (hours)"><input type="number" step="0.25" name="full_day_hours" className="input" defaultValue={(values.full_day_min ?? 360) / 60} /></Field>
         <Field label="Half day from (hours)"><input type="number" step="0.25" name="half_day_hours" className="input" defaultValue={(values.half_day_min ?? 180) / 60} /></Field>
       </div>
+      <label className="flex items-start gap-2 text-sm sm:col-span-2">
+        <input type="checkbox" name="session_based" defaultChecked={Boolean(values.session_based)} className="mt-1" />
+        <span><b>Class sessions</b> (salaried group class instructors). Hours are ignored: every session attended is a full day, one of two is a half day, none is absent.</span>
+      </label>
       <div className="flex flex-col gap-2 sm:col-span-2">
         <FormMessage state={state} />
         <SubmitButton className="btn-primary sm:self-start">{values.id ? "Save shift" : "Add shift"}</SubmitButton>

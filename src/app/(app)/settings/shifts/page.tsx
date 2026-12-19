@@ -29,7 +29,7 @@ export default async function ShiftsPage() {
           <li key={s.id} className="card">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <p className="font-bold">{s.name} {!s.is_active && <Pill tone="red">Off</Pill>}</p>
+                <p className="font-bold">{s.name} {s.session_based && <Pill tone="blue">Class sessions</Pill>} {!s.is_active && <Pill tone="red">Off</Pill>}</p>
                 <p className="text-sm text-slate-500">
                   {shiftSummary(s)} · {s.kind === "split" ? "Split" : "Straight"} · {s.branch_id ? branchName.get(s.branch_id) : "All branches"}
                   {" · "}grace {s.late_grace_min}/{s.early_grace_min} min · full day {(s.full_day_min ?? 360) / 60} h

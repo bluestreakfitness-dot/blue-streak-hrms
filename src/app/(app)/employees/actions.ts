@@ -214,3 +214,36 @@ export async function markExit(_: ActionState, form: FormData): Promise<ActionSt
   revalidatePath(`/employees/${employeeId}`);
   return { message: status === "exited" ? "Marked as exited." : "Marked as on notice until the last working day." };
 }
+
+// ---------------------------------------------------------------------------
+// Group class instructors paid per class
+// ---------------------------------------------------------------------------
+const classSchema = z.object({
+  employee_id: z.string().uuid(),
+  branch_id: z.string().uuid("Pick the branch"),
+  name: z.string().trim().min(2, "Name the class, e.g. Morning yoga"),
+  start_time: z.string().regex(/^\d{2}:\d{2}$/, "Enter the start time"),
+  end_time: z.string().regex(/^\d{2}:\d{2}$/, "Enter the end time"),
+  rate: z.coerce.number().min(0, "Rate can't be negative").max(100000),
+});
+
+export async function addClass(_: ActionState, form: FormData): Promise<ActionState> {
+  await requireAdmin();
+  const p = classSchema.safeParse(Object.fromEntries(form.entries()));
+  if (!p.success) return { error: p.error.issues[0].message };
+  if (p.data.end_time <= p.data.start_time) return { error: "The class must end after it starts." };
+  const days = form.getAll("days").map(Number).filter((d) => d >= 0 && d <= 6);
+  if (days.length === 0) return { error: "Tick the days the class runs on." };
+  const supabase = await createClient();
+  const { error } = await supabase.from("instructor_classes").insert({ ...p.data, days });
+  if (error) return { error: dbError(error.message) };
+  revalidatePath(`/employees/${p.data.employee_id}`);
+  return { message: `${p.data.name} added. Attendance now counts classes instead of the shift.` };
+}
+
+export async function removeClass(form: FormData) {
+  await requireAdmin();
+  const supabase = await createClient();
+  await supabase.from("instructor_classes").update({ is_active: false }).eq("id", String(form.get("id")));
+  revalidatePath(`/employees/${String(form.get("employee_id"))}`);
+}
