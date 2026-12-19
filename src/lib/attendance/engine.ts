@@ -6,6 +6,8 @@
 // - Full day needs at least 6 h worked INSIDE shift timings; 3 to 6 h is HD; under 3 h is A.
 //   Minutes lost inside the grace (in up to 14 min late, out up to 9 min early) count as worked,
 //   so someone on a 6 h shift who arrives within grace still gets a full day.
+// - Short shifts (6 h or less, so the full day is the whole shift): arriving up to 60 min late is a
+//   full day with a late strike, like on a longer shift; more than 60 min late is HD.
 // - Late strike: in at shift start + 15 min or later. Early strike: out 10 min or more before end.
 //   Strike minutes are counted from the shift start (or to the shift end), not from the grace.
 // - Split shifts: each half's start and end are checked, so a day can have two late strikes.
@@ -94,6 +96,9 @@ export type EvaluateInput = {
   isHoliday?: boolean;
 };
 
+/** On a short shift, lateness up to this many minutes is a late strike rather than a half day. */
+export const SHORT_SHIFT_LATE_MAX = 60;
+
 export function evaluateDay({ date, punches, shift, isWeeklyOff, isHoliday }: EvaluateInput): DayResult {
   const merged = mergePunches(punches);
   const base = { date, insideMin: 0, segments: [], lateStrikes: [], earlyStrikes: [] };
@@ -119,6 +124,7 @@ export function evaluateDay({ date, punches, shift, isWeeklyOff, isHoliday }: Ev
   // A shift shorter than 6 h can't need 6 h inside it, so cap the thresholds at the shift length.
   const fullDay = Math.min(shift.full_day_min ?? 360, shiftLen);
   const halfDay = Math.min(shift.half_day_min ?? 180, fullDay);
+  const shortShift = shiftLen <= (shift.full_day_min ?? 360);
 
   const groups = assignToSegments(merged, segs);
   const segments: SegmentResult[] = segs.map((segment, i) => {
@@ -130,7 +136,7 @@ export function evaluateDay({ date, punches, shift, isWeeklyOff, isHoliday }: Ev
     const early = outT !== null && segment.end - outT >= earlyGrace ? segment.end - outT : 0;
     // Lateness or early leaving within the grace isn't held against the hours.
     const graceMin = insideMin > 0
-      ? (inT !== null && late === 0 ? Math.max(0, inT - segment.start) : 0)
+      ? (inT !== null && (late === 0 || (shortShift && late <= SHORT_SHIFT_LATE_MAX)) ? Math.max(0, inT - segment.start) : 0)
         + (outT !== null && early === 0 ? Math.max(0, segment.end - outT) : 0)
       : 0;
     return { segment, punches: ps, in: inT, out: outT, insideMin, graceMin, lateMin: late, earlyMin: early };

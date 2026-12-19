@@ -88,8 +88,19 @@ describe("6-hour shift (full day = whole shift)", () => {
     expect(day(["15:09", "21:12"], evening).status).toBe("P");
     expect(day(["15:14", "20:51"], evening).status).toBe("P");
   });
-  it("is still HD when lateness goes past the grace", () => {
-    expect(day(["15:20", "21:05"], evening).status).toBe("HD");
+  it("is a full day with a late strike when up to 60 min late", () => {
+    const d = day(["15:20", "21:05"], evening);
+    expect(d.status).toBe("PL");
+    expect(d.lateStrikes).toEqual([20]);
+    expect(day(["16:00", "21:00"], evening).status).toBe("PL");
+  });
+  it("is HD when more than 60 min late, or leaving early past the grace", () => {
+    expect(day(["16:01", "21:00"], evening).status).toBe("HD");
+    expect(day(["15:00", "20:40"], evening).status).toBe("HD");
+  });
+  it("leaves longer shifts alone", () => {
+    expect(day(["07:00", "14:00"]).status).toBe("PL"); // 8 h shift, 60 min late, 7 h inside
+    expect(day(["09:30", "14:00"]).status).toBe("HD");
   });
 });
 
