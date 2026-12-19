@@ -4,9 +4,12 @@ import Link from "next/link";
 import { startTransition, useActionState, useState } from "react";
 import { importAttendance } from "./actions";
 
-export function ImportForm({ branches }: { branches: { id: string; name: string }[] }) {
+export type CycleOption = { value: string; label: string };
+
+export function ImportForm({ branches, cycles }: { branches: { id: string; name: string }[]; cycles: CycleOption[] }) {
   const [state, action, pending] = useActionState(importAttendance, null);
   const [branch, setBranch] = useState("");
+  const [cycle, setCycle] = useState("");
   const r = state?.result;
   return (
     <div className="space-y-4">
@@ -30,6 +33,14 @@ export function ImportForm({ branches }: { branches: { id: string; name: string 
           <span className="label">File (.xlsx or .csv)</span>
           <input type="file" name="file" accept=".xlsx,.csv,.txt" required
             className="block w-full rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4 text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-brand-600 file:px-3 file:py-2 file:font-semibold file:text-white" />
+        </label>
+        <label className="block">
+          <span className="label">Salary cycle</span>
+          <select name="cycle" className="input" value={cycle} onChange={(e) => setCycle(e.target.value)}>
+            <option value="">Take the dates from the file</option>
+            {cycles.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+          </select>
+          <span className="mt-1 block text-xs text-slate-500">Only needed for reports with no dates in them, like the Work Duration Report.</span>
         </label>
         {state?.error && <p role="alert" className="rounded-xl bg-rose-50 px-3 py-2 text-sm font-medium text-rose-700">{state.error}</p>}
         <button type="submit" className="btn-primary" disabled={pending}>{pending ? "Reading and saving…" : "Import punches"}</button>

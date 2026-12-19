@@ -6,6 +6,7 @@ import { createClient } from "@/lib/supabase/server";
 import { parseAttendanceFile } from "@/lib/import/readFile";
 import { storeDirectory, storePunches } from "@/lib/import/store";
 import { normEnrolment } from "@/lib/import/types";
+import { cycleByName } from "@/lib/attendance/cycle";
 
 export type ImportState = {
   error?: string;
@@ -29,9 +30,13 @@ export async function importAttendance(_: ImportState, form: FormData): Promise<
   if (!branchId) return { error: "Pick the branch this file is from." };
   if (!(file instanceof File) || file.size === 0) return { error: "Choose a file to upload." };
 
+  const cycleValue = String(form.get("cycle") ?? "");
+  const cm = cycleValue.match(/^(\d{4})-(\d{2})$/);
+  const cycle = cm ? cycleByName(Number(cm[1]), Number(cm[2])) : undefined;
+
   let parsed;
   try {
-    parsed = await parseAttendanceFile(file.name, await file.arrayBuffer());
+    parsed = await parseAttendanceFile(file.name, await file.arrayBuffer(), { cycle });
   } catch (e) {
     return { error: e instanceof Error ? e.message : "Couldn't read that file." };
   }
