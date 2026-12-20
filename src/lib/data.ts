@@ -174,3 +174,12 @@ export async function employeeAttendance(emp: EmployeeForAttendance, from: ISODa
   const res = await attendanceForEmployees([emp], from, to);
   return res.get(emp.id)!;
 }
+
+/** The branch asked for if the user can see it, else the first visible branch that has staff. */
+export async function pickBranch(param: unknown, visible: Branch[]): Promise<string | undefined> {
+  if (typeof param === "string" && visible.some((b) => b.id === param)) return param;
+  const supabase = await createClient();
+  const { data } = await supabase.from("employees").select("branch_id").neq("status", "exited").limit(1000);
+  const staffed = new Set((data ?? []).map((e) => e.branch_id as string));
+  return (visible.find((b) => staffed.has(b.id)) ?? visible[0])?.id;
+}

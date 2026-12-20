@@ -3,7 +3,7 @@ import { requireRole } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { addDays, formatDate, minutesToTime, todayIST, toIST, weekday } from "@/lib/attendance/dates";
 import { evaluateClassDay, evaluateDay, STATUS_LABELS, type DayStatus, type ShiftTemplate } from "@/lib/attendance/engine";
-import { dayAdjustments, instructorClasses, istRange, listBranches } from "@/lib/data";
+import { dayAdjustments, instructorClasses, istRange, listBranches, pickBranch } from "@/lib/data";
 import { adjustDay } from "@/lib/attendance/compute";
 import { isPaidLeaveDay } from "@/lib/leave/rules";
 import { isAdminRole } from "@/lib/roles";
@@ -18,7 +18,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/atten
   const visible = user.role === "owner" || user.branchIds.length === 0
     ? branches
     : branches.filter((b) => user.branchIds.includes(b.id));
-  const branchId = typeof sp.branch === "string" && sp.branch ? sp.branch : visible[0]?.id;
+  const branchId = await pickBranch(sp.branch, visible);
   const today = todayIST();
   const date = typeof sp.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(sp.date) ? sp.date : today;
 

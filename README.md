@@ -29,6 +29,12 @@ Phase 2 adds:
 - **Two-step approval** (`/requests`): the branch manager recommends, then HR or the Owner approves.
   The database enforces who can do each step. The same page lists missing punches and unconfirmed
   Sunday/holiday work for the open cycle, so they're cleared before payroll.
+- **Payroll** (`/payroll`, rules in `src/lib/payroll/compute.ts` with tests): per branch and cycle. Per-day =
+  monthly salary / working days; paid days x per-day (each day at the salary in force that day), extra days for
+  confirmed Sunday/holiday work, strike deductions, bonus, and additions/deductions (advance, fine, incentive…).
+  Missing punches hold a person's pay. HR or Accounts sends it to the Owner, who approves and locks it; locking
+  saves every slip, which staff then see under **My salary** (printable, Save as PDF). Excel export has the
+  payroll, an attendance grid and a bank transfer sheet.
 
 ## Stack
 

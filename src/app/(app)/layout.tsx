@@ -1,6 +1,6 @@
 import { AppShell, type NavItem } from "@/components/AppShell";
 import { getCurrentUser } from "@/lib/auth";
-import { isAdminRole, ROLE_LABELS } from "@/lib/roles";
+import { isAdminRole, ROLE_LABELS, seesPay } from "@/lib/roles";
 import { signOut } from "../login/actions";
 
 export default async function AppLayout({ children }: LayoutProps<"/">) {
@@ -10,11 +10,13 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
     if (user.employeeId) {
       nav.push({ href: `/employees/${user.employeeId}`, label: "My attendance", icon: "📅" });
       nav.push({ href: "/leave", label: "Leave", icon: "🌴" });
+      nav.push({ href: "/salary", label: "Salary", icon: "💰" });
     }
   } else {
     nav.push({ href: "/employees", label: "People", icon: "👥" });
     nav.push({ href: "/attendance", label: "Attendance", icon: "📅" });
     if (user.role !== "accounts") nav.push({ href: "/requests", label: "Requests", icon: "📨" });
+    if (seesPay(user.role)) nav.push({ href: "/payroll", label: "Payroll", icon: "💰" });
     if (user.role === "owner") nav.push({ href: "/approvals", label: "Salary approvals", icon: "✅" });
     if (isAdminRole(user.role)) {
       nav.push({ href: "/attendance/import", label: "Import", icon: "⬆️" });
@@ -23,6 +25,7 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
     if (user.employeeId) {
       nav.push({ href: `/employees/${user.employeeId}`, label: "My profile", icon: "🙂" });
       nav.push({ href: "/leave", label: "My leave", icon: "🌴" });
+      nav.push({ href: "/salary", label: "My salary", icon: "🧾" });
     }
   }
   return (

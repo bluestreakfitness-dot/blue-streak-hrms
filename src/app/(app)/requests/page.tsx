@@ -3,7 +3,7 @@ import { requireRole } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { cycleForDate, cycleLabel } from "@/lib/attendance/cycle";
 import { formatDate, minutesToTime, todayIST } from "@/lib/attendance/dates";
-import { attendanceForEmployees, listBranches } from "@/lib/data";
+import { attendanceForEmployees, listBranches, pickBranch } from "@/lib/data";
 import { leaveBalances, leaveDates } from "@/lib/leave/rules";
 import { bookedLeave, type CorrectionRow, type LeaveRequestRow } from "@/lib/requests";
 import { isAdminRole } from "@/lib/roles";
@@ -107,13 +107,8 @@ export default async function RequestsPage({ searchParams }: PageProps<"/request
 /** Days that need HR before payroll: missing punches and unconfirmed work on off days, this cycle. */
 async function Exceptions({ branchParam, user }: { branchParam?: string; user: { role: string; branchIds: string[] } }) {
   const branches = (await listBranches()).filter((b) => user.role === "owner" || user.branchIds.length === 0 || user.branchIds.includes(b.id));
+  const branchId = await pickBranch(branchParam, branches);
   const supabase = await createClient();
-  // Default to the first branch that has staff.
-  const { data: staffed } = branchParam ? { data: [] } : await supabase.from("employees").select("branch_id").neq("status", "exited").limit(1000);
-  const withStaff = new Set((staffed ?? []).map((e) => e.branch_id as string));
-  const branchId = branchParam && branches.some((b) => b.id === branchParam)
-    ? branchParam
-    : (branches.find((b) => withStaff.has(b.id)) ?? branches[0])?.id;
   if (!branchId) return null;
   const cycle = cycleForDate(todayIST());
   const { data: emps } = await supabase.from("employees")
