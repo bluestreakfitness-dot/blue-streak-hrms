@@ -5,12 +5,15 @@ import type { ReactNode } from "react";
 
 export type ActionState = { ok?: boolean; error?: string; message?: string } | null;
 
-export function SubmitButton({ children, className = "btn-primary", pendingText = "Saving…" }: {
+export function SubmitButton({ children, className = "btn-primary", pendingText = "Saving…", pending: pendingProp }: {
   children: ReactNode;
   className?: string;
   pendingText?: string;
+  /** Set when the form is submitted by hand (useFormStatus doesn't see that). */
+  pending?: boolean;
 }) {
-  const { pending } = useFormStatus();
+  const status = useFormStatus();
+  const pending = pendingProp ?? status.pending;
   return (
     <button type="submit" className={className} disabled={pending}>
       {pending ? pendingText : children}

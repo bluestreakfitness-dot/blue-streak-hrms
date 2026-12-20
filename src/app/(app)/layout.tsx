@@ -1,22 +1,33 @@
 import { AppShell, type NavItem } from "@/components/AppShell";
 import { getCurrentUser } from "@/lib/auth";
-import { isAdminRole, ROLE_LABELS } from "@/lib/roles";
+import { isAdminRole, ROLE_LABELS, seesPay } from "@/lib/roles";
 import { signOut } from "../login/actions";
 
 export default async function AppLayout({ children }: LayoutProps<"/">) {
   const user = await getCurrentUser();
   const nav: NavItem[] = [{ href: "/", label: "Home", icon: "🏠" }];
   if (user.role === "employee") {
-    if (user.employeeId) nav.push({ href: `/employees/${user.employeeId}`, label: "My attendance", icon: "📅" });
+    if (user.employeeId) {
+      nav.push({ href: `/employees/${user.employeeId}`, label: "My attendance", icon: "📅" });
+      nav.push({ href: "/leave", label: "Leave", icon: "🌴" });
+      nav.push({ href: "/salary", label: "Salary", icon: "💰" });
+    }
   } else {
     nav.push({ href: "/employees", label: "People", icon: "👥" });
     nav.push({ href: "/attendance", label: "Attendance", icon: "📅" });
-    if (user.role === "owner") nav.push({ href: "/approvals", label: "Approvals", icon: "✅" });
+    if (user.role !== "accounts") nav.push({ href: "/requests", label: "Requests", icon: "📨" });
+    if (seesPay(user.role)) nav.push({ href: "/payroll", label: "Payroll", icon: "💰" });
+    if (seesPay(user.role)) nav.push({ href: "/offers", label: "Offer letters", icon: "✉️" });
+    if (user.role === "owner") nav.push({ href: "/approvals", label: "Salary approvals", icon: "✅" });
     if (isAdminRole(user.role)) {
       nav.push({ href: "/attendance/import", label: "Import", icon: "⬆️" });
       nav.push({ href: "/settings", label: "Settings", icon: "⚙️" });
     }
-    if (user.employeeId) nav.push({ href: `/employees/${user.employeeId}`, label: "My profile", icon: "🙂" });
+    if (user.employeeId) {
+      nav.push({ href: `/employees/${user.employeeId}`, label: "My profile", icon: "🙂" });
+      nav.push({ href: "/leave", label: "My leave", icon: "🌴" });
+      nav.push({ href: "/salary", label: "My salary", icon: "🧾" });
+    }
   }
   return (
     <AppShell nav={nav} user={{ name: user.name, roleLabel: ROLE_LABELS[user.role] }} signOut={signOut}>

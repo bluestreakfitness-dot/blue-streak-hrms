@@ -18,7 +18,7 @@ export function AppShell({ nav, user, signOut, children }: {
 
   return (
     <div className="min-h-dvh lg:flex">
-      <aside className="sticky top-0 hidden h-dvh w-64 shrink-0 flex-col border-r border-slate-200 bg-white px-3 py-5 lg:flex">
+      <aside className="sticky top-0 hidden print:hidden h-dvh w-64 shrink-0 flex-col border-r border-slate-200 bg-white px-3 py-5 lg:flex">
         <Brand />
         <nav className="mt-6 flex flex-1 flex-col gap-1">
           {nav.map((n) => (
@@ -38,16 +38,16 @@ export function AppShell({ nav, user, signOut, children }: {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex items-center justify-between border-b border-slate-200 bg-white/90 px-4 py-3 backdrop-blur lg:hidden">
+        <header className="sticky top-0 z-20 flex print:hidden items-center justify-between border-b border-slate-200 bg-white/90 px-4 py-3 backdrop-blur lg:hidden">
           <Brand />
           <form action={signOut}>
             <button className="text-sm font-semibold text-slate-500">Sign out</button>
           </form>
         </header>
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 pt-5 pb-28 sm:px-6 lg:pb-10">{children}</main>
+        <main className="mx-auto w-full max-w-6xl flex-1 px-4 pt-5 pb-28 sm:px-6 lg:pb-10 print:p-0">{children}</main>
       </div>
 
-      <nav className="fixed inset-x-0 bottom-0 z-30 grid border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden"
+      <nav className="fixed inset-x-0 bottom-0 z-30 grid print:hidden border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden"
         style={{ gridTemplateColumns: `repeat(${mobileNav.length}, minmax(0, 1fr))` }}>
         {mobileNav.map((n) => (
           <Link key={n.href} href={n.href}

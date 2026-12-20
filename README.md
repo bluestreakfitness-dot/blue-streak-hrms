@@ -18,6 +18,28 @@ Phase 1 (this code) covers:
 - **Profile calendar** per salary cycle with < > arrows, day-by-day punches and an earned-so-far estimate.
 - Mobile-first, installable on phones (PWA).
 
+Phase 2 adds:
+
+- **Leave** (`/leave`, rules in `src/lib/leave/rules.ts` with tests): 12 SL + 12 CL a calendar year, at most
+  2 of each a calendar month, CL 2 working days ahead, SL on the day or after, leave in probation unpaid (UL).
+  Sundays and holidays inside a request don't count. HR can record leave past the cap or notice with a note.
+- **Attendance fixes**: employees ask to add a missing punch or change a day; HR can fix any day on the
+  profile ("Fix this day"). An added punch is stored as a separate manual punch, so eSSL data stays untouched,
+  and undoing the fix removes it. On a Sunday or holiday, "Present" confirms the work for an extra day's pay.
+- **Two-step approval** (`/requests`): the branch manager recommends, then HR or the Owner approves.
+  The database enforces who can do each step. The same page lists missing punches and unconfirmed
+  Sunday/holiday work for the open cycle, so they're cleared before payroll.
+- **Payroll** (`/payroll`, rules in `src/lib/payroll/compute.ts` with tests): per branch and cycle. Per-day =
+  monthly salary / working days; paid days x per-day (each day at the salary in force that day), extra days for
+  confirmed Sunday/holiday work, strike deductions, bonus, and additions/deductions (advance, fine, incentive…).
+  Missing punches hold a person's pay. HR or Accounts sends it to the Owner, who approves and locks it; locking
+  saves every slip, which staff then see under **My salary** (printable, Save as PDF). Excel export has the
+  payroll, an attendance grid and a bank transfer sheet.
+- **Offer letters** (`/offers`): HR fills in the candidate, position, salary, joining date and shift; the letter
+  (terms from the Roorkee Sports Complex sample) downloads as Word on the branch's own letterhead, or prints.
+  "Accepted: add as employee" opens the new-employee form already filled in. Letterhead templates live in
+  `src/letterheads/` and are rebuilt with `python3 scripts/build-letterheads.py <folder of letterheads>`.
+
 ## Stack
 
 Next.js 16 (App Router, server actions) · Supabase (Postgres, Auth) in the Mumbai region · Tailwind CSS 4 ·
@@ -29,7 +51,8 @@ Vitest. The Sync Agent is a small Node.js program (`sync-agent/`).
    The Pro plan is recommended for daily backups.
 2. **Database.** In the project's SQL Editor, run `supabase/migrations/20261218000001_phase1_core.sql`,
    then `supabase/migrations/20261218000002_api_grants.sql` (lets signed-in users reach the tables;
-   newer projects don't allow it by default), then `supabase/seed.sql` (the 8 branches and departments).
+   newer projects don't allow it by default), then the other files in `supabase/migrations/` in name order,
+   then `supabase/seed.sql` (the 8 branches and departments).
 3. **Your Owner login.** Authentication > Users > Add user, with your email and a password, tick
    *Auto confirm user*. Then run `supabase/make-owner.sql` in the SQL Editor with your email in it.
 4. **Hosting.** Import this repository in [Vercel](https://vercel.com) (`vercel.json` pins functions to Mumbai).

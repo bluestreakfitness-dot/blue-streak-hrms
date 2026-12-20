@@ -84,6 +84,10 @@ export async function saveEmployee(_: ActionState, form: FormData): Promise<Acti
         .insert({ employee_id: employeeId, branch_id: parsed.data.branch_id, enrolment_no: essl });
       if (e2) return { error: `Employee saved, but the eSSL ID wasn't: ${dbError(e2.message)}` };
     }
+    if (raw.offer_id) {
+      // Joined from an offer letter: link it, and mark it accepted.
+      await supabase.from("offers").update({ employee_id: employeeId, status: "accepted" }).eq("id", raw.offer_id);
+    }
     const salary = Number(raw.monthly_total || 0);
     if (salary > 0) {
       await supabase.from("salary_versions").insert({
