@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
-import { getCurrentUser, requireAdmin } from "@/lib/auth";
+import { getCurrentUser, hasLeft, requireAdmin } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { loginEmailFor } from "@/lib/roles";
@@ -139,8 +139,9 @@ export async function setLoginPassword(_: ActionState, form: FormData): Promise<
 
   // Read through the caller's own client first: row level security confirms they manage this branch.
   const supabase = await createClient();
-  const { data: emp } = await supabase.from("employees").select("id, employee_code, full_name, mobile, user_id").eq("id", employeeId).maybeSingle();
+  const { data: emp } = await supabase.from("employees").select("id, employee_code, full_name, mobile, user_id, status, exit_date").eq("id", employeeId).maybeSingle();
   if (!emp) return { error: "Employee not found." };
+  if (hasLeft(emp)) return { error: "This person has left, so their login stays closed." };
 
   const admin = createAdminClient();
   if (emp.user_id) {
@@ -209,10 +210,25 @@ export async function markExit(_: ActionState, form: FormData): Promise<ActionSt
   if (!/^\d{4}-\d{2}-\d{2}$/.test(exitDate)) return { error: "Pick the last working day." };
   const supabase = await createClient();
   const status = exitDate < todayIST() ? "exited" : "on_notice";
-  const { error } = await supabase.from("employees").update({ exit_date: exitDate, status }).eq("id", employeeId);
+  const { data: emp, error } = await supabase.from("employees").update({ exit_date: exitDate, status }).eq("id", employeeId)
+    .select("user_id").maybeSingle();
   if (error) return { error: error.message };
   revalidatePath(`/employees/${employeeId}`);
-  return { message: status === "exited" ? "Marked as exited." : "Marked as on notice until the last working day." };
+  if (status === "on_notice") {
+    return { message: "Marked as on notice. Their login works until the last working day, then closes." };
+  }
+  // Already gone: also block the account in Supabase, so an open session can't be renewed.
+  // The app refuses them regardless (see hasLeft), so a failure here isn't fatal.
+  let note = "";
+  if (emp?.user_id) {
+    try {
+      const { error: banError } = await createAdminClient().auth.admin.updateUserById(emp.user_id, { ban_duration: "876000h" });
+      if (banError) note = ` (Supabase didn't block the account: ${banError.message}; the app still refuses it.)`;
+    } catch (e) {
+      note = ` (Supabase didn't block the account: ${e instanceof Error ? e.message : e}; the app still refuses it.)`;
+    }
+  }
+  return { message: `Marked as exited. Their login is closed.${note}` };
 }
 
 // ---------------------------------------------------------------------------

@@ -26,6 +26,13 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
               <form id="signout" action={signOut} />
             </p>
           )}
+          {error === "left" && (
+            <p className="mb-4 rounded-xl bg-slate-100 px-3 py-2 text-sm text-slate-700">
+              This login is closed because the last working day has passed. Contact HR if this is a mistake.{" "}
+              <button form="signout-left" className="font-semibold underline">Sign out</button>
+              <form id="signout-left" action={signOut} />
+            </p>
+          )}
           {error === "db-access" && (
             <p className="mb-4 rounded-xl bg-rose-50 px-3 py-2 text-sm text-rose-800">
               Signed in, but the app isn't allowed to read its tables. Run supabase/migrations/20261218000002_api_grants.sql in the Supabase SQL Editor.

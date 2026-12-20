@@ -3,6 +3,12 @@ import { cache } from "react";
 import { redirect } from "next/navigation";
 import { createClient } from "./supabase/server";
 import { isAdminRole, type AppRole } from "./roles";
+import { todayIST } from "./attendance/dates";
+
+/** Someone whose last working day has passed (or who is marked exited) can no longer sign in. */
+export function hasLeft(emp: { status?: string | null; exit_date?: string | null } | null, today = todayIST()): boolean {
+  return Boolean(emp && (emp.status === "exited" || (emp.exit_date && emp.exit_date < today)));
+}
 
 export type CurrentUser = {
   userId: string;
@@ -22,7 +28,7 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser> => {
 
   const [{ data: appUser, error: roleError }, { data: emp }] = await Promise.all([
     supabase.from("app_users").select("role, branch_ids, display_name").eq("user_id", claims.sub).maybeSingle(),
-    supabase.from("employees").select("id, full_name").eq("user_id", claims.sub).maybeSingle(),
+    supabase.from("employees").select("id, full_name, status, exit_date").eq("user_id", claims.sub).maybeSingle(),
   ]);
   if (roleError) {
     // Usually missing table grants (see supabase/migrations/*_api_grants.sql), not a missing role.
@@ -30,6 +36,7 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser> => {
     redirect("/login?error=db-access");
   }
   if (!appUser) redirect("/login?error=no-access");
+  if (hasLeft(emp)) redirect("/login?error=left");
 
   return {
     userId: claims.sub,
