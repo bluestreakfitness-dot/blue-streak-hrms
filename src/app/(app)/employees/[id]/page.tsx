@@ -302,14 +302,16 @@ export default async function EmployeePage({ params, searchParams }: PageProps<"
             <div>
               <h2 className="font-bold">App login</h2>
               <p className="text-sm text-slate-500">
-                {emp.user_id
-                  ? <>Signs in with employee ID <b>{emp.employee_code}</b>.</>
-                  : "No login yet. Set a password to create one."}
+                {emp.user_id && (emp.status === "exited" || (emp.exit_date && emp.exit_date < today))
+                  ? <>Login closed: last working day was {formatDate(emp.exit_date ?? today)}.</>
+                  : emp.user_id
+                    ? <>Signs in with employee ID <b>{emp.employee_code}</b>{emp.exit_date && <> until {formatDate(emp.exit_date)}</>}.</>
+                    : "No login yet. Set a password to create one."}
               </p>
-              <ActionForm action={setLoginPassword} submit={emp.user_id ? "Reset password" : "Create login"} submitClass="btn-secondary" className="mt-3 flex flex-wrap items-end gap-2">
+              {!(emp.status === "exited" || (emp.exit_date && emp.exit_date < today)) && <ActionForm action={setLoginPassword} submit={emp.user_id ? "Reset password" : "Create login"} submitClass="btn-secondary" className="mt-3 flex flex-wrap items-end gap-2">
                 <input type="hidden" name="employee_id" value={id} />
                 <input name="password" type="text" minLength={8} placeholder="New password (8+ characters)" className="input flex-1" autoComplete="off" required />
-              </ActionForm>
+              </ActionForm>}
             </div>
             {emp.status !== "exited" && (
               <details>

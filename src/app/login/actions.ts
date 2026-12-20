@@ -3,6 +3,7 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { loginEmailFor } from "@/lib/roles";
+import { hasLeft } from "@/lib/auth";
 import type { ActionState } from "@/components/form";
 
 export async function signInWithPassword(_: ActionState, form: FormData): Promise<ActionState> {
@@ -10,9 +11,12 @@ export async function signInWithPassword(_: ActionState, form: FormData): Promis
   const password = String(form.get("password") ?? "");
   if (!id || !password) return { error: "Enter your employee ID (or email) and password." };
   const supabase = await createClient();
-  const { error } = await supabase.auth.signInWithPassword({ email: loginEmailFor(id), password });
+  const { data: signedIn, error } = await supabase.auth.signInWithPassword({ email: loginEmailFor(id), password });
   if (error) {
     // Say what went wrong when it isn't simply a wrong password, so setup problems are easy to spot.
+    if (error.code === "user_banned") {
+      return { error: "This login is closed because the last working day has passed. Contact HR if this is a mistake." };
+    }
     if (error.code === "email_not_confirmed") {
       return { error: "This login hasn't been confirmed yet. In Supabase, confirm the user (or re-add it with Auto confirm ticked)." };
     }
@@ -23,6 +27,11 @@ export async function signInWithPassword(_: ActionState, form: FormData): Promis
       return { error: "The app can't reach its database. Check the Supabase URL in the hosting settings." };
     }
     return { error: "That ID and password don't match. Ask HR to reset your password if you've forgotten it." };
+  }
+  const { data: emp } = await supabase.from("employees").select("status, exit_date").eq("user_id", signedIn.user.id).maybeSingle();
+  if (hasLeft(emp)) {
+    await supabase.auth.signOut();
+    return { error: "This login is closed because the last working day has passed. Contact HR if this is a mistake." };
   }
   redirect("/");
 }
