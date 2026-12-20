@@ -35,6 +35,10 @@ Phase 2 adds:
   Missing punches hold a person's pay. HR or Accounts sends it to the Owner, who approves and locks it; locking
   saves every slip, which staff then see under **My salary** (printable, Save as PDF). Excel export has the
   payroll, an attendance grid and a bank transfer sheet.
+- **Offer letters** (`/offers`): HR fills in the candidate, position, salary, joining date and shift; the letter
+  (terms from the Roorkee Sports Complex sample) downloads as Word on the branch's own letterhead, or prints.
+  "Accepted: add as employee" opens the new-employee form already filled in. Letterhead templates live in
+  `src/letterheads/` and are rebuilt with `python3 scripts/build-letterheads.py <folder of letterheads>`.
 
 ## Stack
 

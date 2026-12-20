@@ -17,6 +17,7 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
     nav.push({ href: "/attendance", label: "Attendance", icon: "📅" });
     if (user.role !== "accounts") nav.push({ href: "/requests", label: "Requests", icon: "📨" });
     if (seesPay(user.role)) nav.push({ href: "/payroll", label: "Payroll", icon: "💰" });
+    if (seesPay(user.role)) nav.push({ href: "/offers", label: "Offer letters", icon: "✉️" });
     if (user.role === "owner") nav.push({ href: "/approvals", label: "Salary approvals", icon: "✅" });
     if (isAdminRole(user.role)) {
       nav.push({ href: "/attendance/import", label: "Import", icon: "⬆️" });

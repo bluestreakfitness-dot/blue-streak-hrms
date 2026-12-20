@@ -31,6 +31,7 @@ export function EmployeeForm({ values, branches, departments, designations, shif
   return (
     <form action={action} className="space-y-6">
       {values.id && <input type="hidden" name="id" value={String(values.id)} />}
+      {values.offer_id && <input type="hidden" name="offer_id" value={String(values.offer_id)} />}
 
       <Section title="Identity">
         <Field label="Employee ID"><input name="employee_code" className="input" defaultValue={v("employee_code")} required /></Field>
@@ -114,7 +115,7 @@ export function EmployeeForm({ values, branches, departments, designations, shif
         </Field>
         {isNew && (
           <Field label="Total monthly salary (₹)" hint="HR entries wait for the Owner's approval">
-            <input name="monthly_total" type="number" min={0} step="1" className="input" />
+            <input name="monthly_total" type="number" min={0} step="1" className="input" defaultValue={v("monthly_total")} />
           </Field>
         )}
       </Section>
