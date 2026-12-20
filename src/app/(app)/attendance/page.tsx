@@ -3,7 +3,9 @@ import { requireRole } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { addDays, formatDate, minutesToTime, todayIST, toIST, weekday } from "@/lib/attendance/dates";
 import { evaluateClassDay, evaluateDay, STATUS_LABELS, type DayStatus, type ShiftTemplate } from "@/lib/attendance/engine";
-import { instructorClasses, istRange, listBranches } from "@/lib/data";
+import { dayAdjustments, instructorClasses, istRange, listBranches } from "@/lib/data";
+import { adjustDay } from "@/lib/attendance/compute";
+import { isPaidLeaveDay } from "@/lib/leave/rules";
 import { isAdminRole } from "@/lib/roles";
 import { EmptyState, PageHeader, StatusChip } from "@/components/ui";
 
@@ -26,14 +28,15 @@ export default async function AttendancePage({ searchParams }: PageProps<"/atten
   const range = istRange(date, date);
   const [{ data: emps }, { data: punches }, { data: hol }] = await Promise.all([
     supabase.from("employees")
-      .select("id, full_name, employee_code, weekly_off, date_of_joining, exit_date, shift_template_id, shift_templates(*)")
+      .select("id, full_name, employee_code, weekly_off, date_of_joining, exit_date, probation_end_date, shift_template_id, shift_templates(*)")
       .eq("branch_id", branchId).neq("status", "exited").order("full_name"),
     supabase.from("employee_punches").select("employee_id, punched_at").eq("branch_id", branchId)
       .gte("punched_at", range.gte).lt("punched_at", range.lt).limit(10000),
     supabase.from("holidays").select("name").eq("branch_id", branchId).eq("holiday_date", date).maybeSingle(),
   ]);
 
-  const classesByEmp = await instructorClasses((emps ?? []).map((e) => e.id));
+  const ids = (emps ?? []).map((e) => e.id);
+  const [classesByEmp, adj] = await Promise.all([instructorClasses(ids), dayAdjustments(ids, date, date)]);
   const byEmp = new Map<string, number[]>();
   for (const p of punches ?? []) {
     const list = byEmp.get(p.employee_id) ?? [];
@@ -45,7 +48,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/atten
     .map((e) => {
       const ps = (byEmp.get(e.id) ?? []).sort((a, b) => a - b);
       const classes = classesByEmp.get(e.id);
-      const r = classes
+      const raw = classes
         ? evaluateClassDay({ date, punches: ps, classes: classes.filter((c) => c.days.includes(weekday(date))) })
         : evaluateDay({
           date,
@@ -54,6 +57,9 @@ export default async function AttendancePage({ searchParams }: PageProps<"/atten
           isWeeklyOff: weekday(date) === e.weekly_off,
           isHoliday: Boolean(hol),
         });
+      const leave = adj.leaves.get(e.id)?.get(date);
+      const r = adjustDay(raw, adj.overrides.get(e.id)?.get(date),
+        leave ? { type: leave, paid: isPaidLeaveDay(date, e.probation_end_date) } : undefined);
       const pending = date === today && (r.status === "A" || r.status === "MP");
       return { e, ps, r, pending };
     });

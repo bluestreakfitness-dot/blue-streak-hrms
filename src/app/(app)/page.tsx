@@ -30,14 +30,19 @@ async function StaffHome({ user }: { user: CurrentUser }) {
   const supabase = await createClient();
   const today = todayIST();
   const cycle = cycleForDate(today);
-  const [emps, unknown, health, pending] = await Promise.all([
+  const [emps, unknown, health, pending, leaveWaiting, fixWaiting] = await Promise.all([
     supabase.from("employees").select("branch_id, status").neq("status", "exited"),
     supabase.from("unknown_punches").select("branch_id, punch_count"),
     supabase.from("branch_punch_health").select("branch_id, name, last_punch_at").order("name"),
     user.role === "owner"
       ? supabase.from("salary_versions").select("id", { count: "exact", head: true }).eq("status", "pending")
       : Promise.resolve({ count: 0 }),
+    supabase.from("leave_requests").select("id", { count: "exact", head: true })
+      .in("status", isAdminRole(user.role) ? ["pending", "recommended"] : ["pending"]),
+    supabase.from("attendance_corrections").select("id", { count: "exact", head: true })
+      .in("status", isAdminRole(user.role) ? ["pending", "recommended"] : ["pending"]),
   ]);
+  const waitingRequests = user.role === "accounts" ? 0 : (leaveWaiting.count ?? 0) + (fixWaiting.count ?? 0);
   const active = emps.data ?? [];
   const byBranch = new Map<string, number>();
   for (const e of active) byBranch.set(e.branch_id, (byBranch.get(e.branch_id) ?? 0) + 1);
@@ -53,7 +58,7 @@ async function StaffHome({ user }: { user: CurrentUser }) {
         <p className="mt-2 text-sm text-brand-100">{cycleLabel(cycle)} · paid {formatDate(cycle.payDate)}</p>
       </section>
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
         <Stat label="Active people" value={active.length} hint={`${byBranch.size} ${byBranch.size === 1 ? "branch" : "branches"}`} />
         <Link href="/attendance/unknown" className="contents">
           <Stat label="Unlinked eSSL IDs" value={unknownCodes} accent={unknownCodes ? "text-fuchsia-700" : undefined}
@@ -62,6 +67,12 @@ async function StaffHome({ user }: { user: CurrentUser }) {
         {user.role === "owner" && (
           <Link href="/approvals" className="contents">
             <Stat label="Salary approvals" value={pending.count ?? 0} accent={pending.count ? "text-amber-600" : undefined} hint="Waiting for you" />
+          </Link>
+        )}
+        {user.role !== "accounts" && (
+          <Link href="/requests" className="contents">
+            <Stat label="Requests" value={waitingRequests} accent={waitingRequests ? "text-amber-600" : undefined}
+              hint={waitingRequests ? "Leave and fixes waiting" : "All caught up"} />
           </Link>
         )}
         <Stat label="Today" value={formatDate(today).replace(/ \d{4}$/, "")} hint="IST" />
@@ -110,7 +121,7 @@ async function StaffHome({ user }: { user: CurrentUser }) {
 async function EmployeeHome({ user }: { user: CurrentUser }) {
   const supabase = await createClient();
   const { data: emp } = await supabase.from("employees")
-    .select("id, full_name, branch_id, date_of_joining, exit_date, weekly_off, shift_template_id, branches(name)")
+    .select("id, full_name, branch_id, date_of_joining, exit_date, weekly_off, shift_template_id, probation_end_date, branches(name)")
     .eq("id", user.employeeId!).single();
   if (!emp) redirect("/login?error=no-access");
   const today = todayIST();
@@ -147,7 +158,9 @@ async function EmployeeHome({ user }: { user: CurrentUser }) {
           accent={summary.lateStrikes >= 2 ? "text-rose-600" : undefined} />
         <Stat label="Early strikes" value={`${summary.earlyStrikes}/2`} hint="Free strikes this cycle"
           accent={summary.earlyStrikes >= 2 ? "text-rose-600" : undefined} />
-        <Stat label="Missing punches" value={days.filter((d) => d.status === "MP" && !d.pending).length} hint="Tell HR to fix" />
+        <Link href="/leave" className="contents">
+          <Stat label="Missing punches" value={days.filter((d) => d.status === "MP" && !d.pending).length} hint="Tap to ask for a fix" />
+        </Link>
       </div>
       {summary.lateStrikes >= 2 && (
         <p className="rounded-2xl bg-rose-50 p-4 text-sm font-medium text-rose-800">

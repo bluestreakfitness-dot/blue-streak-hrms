@@ -41,8 +41,9 @@ export type ShiftTemplate = {
 /** One scheduled class of a per-class instructor. */
 export type ClassSlot = { id: string; name: string; start: string; end: string; rate: number };
 
-export type DayStatus = "P" | "PL" | "LE" | "HD" | "A" | "MP" | "WO" | "PH" | "NS" | "NC";
+export type DayStatus = "P" | "PL" | "LE" | "HD" | "A" | "MP" | "WO" | "PH" | "NS" | "NC" | "SL" | "CL" | "UL";
 // NS = no shift assigned yet, so the engine can't judge the day. NC = no class scheduled (per-class instructors).
+// SL / CL = approved sick or casual leave (paid). UL = leave taken during probation (unpaid).
 
 export type Segment = { start: number; end: number };
 
@@ -299,6 +300,9 @@ export const STATUS_LABELS: Record<DayStatus, string> = {
   PH: "Public holiday",
   NS: "No shift",
   NC: "No class",
+  SL: "Sick leave",
+  CL: "Casual leave",
+  UL: "Unpaid leave",
 };
 
 /** Paid-day value of a status. MP is held (0) until resolved. */
@@ -308,6 +312,8 @@ export function paidValue(status: DayStatus): number {
     case "PL":
     case "LE":
     case "PH":
+    case "SL":
+    case "CL":
       return 1;
     case "HD":
       return 0.5;

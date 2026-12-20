@@ -11,8 +11,13 @@ import { Avatar } from "@/components/Avatar";
 import { ActionForm } from "@/components/ActionForm";
 import { Field, PageHeader, Pill, StatusChip, STATUS_STYLE } from "@/components/ui";
 import { addClass, addEsslId, markExit, removeClass, removeEsslId, requestSalary, setLoginPassword } from "../actions";
+import { applyLeave, decideRequest, requestCorrection } from "../../leave/actions";
+import { CorrectionFields } from "../../leave/CorrectionFields";
+import { RequestActions } from "@/components/RequestActions";
+import { LEAVE_NAMES, LEAVE_PER_MONTH, leaveBalances } from "@/lib/leave/rules";
+import { bookedLeave, type CorrectionRow } from "@/lib/requests";
 
-const LEGEND: DayStatus[] = ["P", "PL", "LE", "HD", "A", "MP", "WO", "PH"];
+const LEGEND: DayStatus[] = ["P", "PL", "LE", "HD", "A", "MP", "WO", "PH", "SL", "CL", "UL"];
 const WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const inr = (n: number) => `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 
@@ -32,16 +37,24 @@ export default async function EmployeePage({ params, searchParams }: PageProps<"
 
   const today = todayIST();
   const cycleParam = typeof sp.cycle === "string" && /^\d{4}-\d{2}$/.test(sp.cycle) ? sp.cycle : null;
-  const cycle = cycleParam ? cycleByName(Number(cycleParam.slice(0, 4)), Number(cycleParam.slice(5))) : cycleForDate(today);
+  const focusDay = typeof sp.day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(sp.day) ? sp.day : null;
+  const cycle = focusDay && !cycleParam ? cycleForDate(focusDay) : cycleParam ? cycleByName(Number(cycleParam.slice(0, 4)), Number(cycleParam.slice(5))) : cycleForDate(today);
   const cycleKey = (c: { year: number; month: number }) => `${c.year}-${String(c.month).padStart(2, "0")}`;
 
-  const [{ days, summary, shift, classes }, essl, salaries, priv, branches] = await Promise.all([
+  const seesLeave = isSelf || user.role !== "employee";
+  const [{ days, summary, shift, classes }, essl, salaries, priv, branches, booked, fixes] = await Promise.all([
     employeeAttendance(emp, cycle.start, cycle.end),
     supabase.from("employee_essl_ids").select("id, enrolment_no, branch_id, branches(name)").eq("employee_id", id),
     pay ? supabase.from("salary_versions").select("*").eq("employee_id", id).order("effective_from", { ascending: false }) : Promise.resolve({ data: [] }),
     pay ? supabase.from("employee_private").select("*").eq("employee_id", id).maybeSingle() : Promise.resolve({ data: null }),
     listBranches(),
+    seesLeave ? bookedLeave(emp) : Promise.resolve({ approved: [], waiting: [] }),
+    supabase.from("attendance_corrections").select("*").eq("employee_id", id).eq("status", "approved")
+      .gte("work_date", cycle.start).lte("work_date", cycle.end).order("work_date"),
   ]);
+  const balances = leaveBalances(today <= cycle.end ? today : cycle.end, emp.probation_end_date, booked.approved, booked.waiting);
+  const fixRows = (fixes.data ?? []) as CorrectionRow[];
+  const fixable = (st: DayStatus) => !["NS", "NC", "UL", "SL", "CL"].includes(st);
   const perClass = Boolean(classes?.length);
   const isInstructor = emp.employment_type === "instructor";
   const byDate = new Map(days.map((d) => [d.date, d]));
@@ -135,7 +148,10 @@ export default async function EmployeePage({ params, searchParams }: PageProps<"
             ["Late strikes", summary.lateStrikes],
             ["Early strikes", summary.earlyStrikes],
             ["Minutes to deduct", summary.deductibleMinutes],
-            ["Worked on off day", summary.workedOnOff],
+            ["SL / CL", `${summary.counts.SL} / ${summary.counts.CL}`],
+            ["Unpaid leave", summary.counts.UL],
+            ["Worked off day: to confirm", summary.workedOnOff],
+            ["Extra days (confirmed)", summary.extraDays],
             ...(pay && perDay ? [["Per day", inr(Math.round(perDay * 100) / 100)], ["Earned so far", inr(Math.round(perDay * summary.paidDays))]] : []),
           ]).map(([k, v]) => (
             <div key={String(k)} className="rounded-xl bg-slate-50 p-2">
@@ -146,21 +162,35 @@ export default async function EmployeePage({ params, searchParams }: PageProps<"
         </dl>
         {!shift && !perClass && <p className="mt-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-800">No shift assigned, so days can't be judged yet.{admin && <> <Link href={`/employees/${id}/edit`} className="font-semibold underline">Assign a shift</Link>.</>}</p>}
         {pay && perClass && <p className="mt-2 text-xs text-slate-500">Class pay so far = classes taken × each class&apos;s rate, before strike deductions. Payroll comes in the next phase.</p>}
-        {pay && perDay && !perClass && <p className="mt-2 text-xs text-slate-500">Earned so far is an estimate before strike deductions, leave and adjustments. Payroll comes in the next phase.</p>}
+        {pay && perDay && !perClass && <p className="mt-2 text-xs text-slate-500">Earned so far is an estimate before strike deductions, extra days and adjustments.</p>}
 
-        <details className="mt-4">
+        <details className="mt-4" open={Boolean(focusDay)}>
           <summary className="cursor-pointer text-sm font-semibold text-brand-600">Day by day punches</summary>
           <ul className="mt-2 divide-y divide-slate-100">
             {[...days].reverse().map((d) => (
-              <li key={d.date} id={`d-${d.date}`} className="flex items-start justify-between gap-3 py-2 text-sm">
-                <div>
-                  <p className="font-semibold">{formatDate(d.date)}</p>
-                  <p className="text-xs text-slate-500">{d.reason}{d.insideMin > 0 && !d.reason.includes("inside") && ` · ${fmtDur(d.insideMin)} inside ${d.classes ? "classes" : "shift"}`}</p>
+              <li key={d.date} id={`d-${d.date}`} className="scroll-mt-24 py-2 text-sm target:bg-brand-50">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="font-semibold">{formatDate(d.date)}{d.corrected && <span className="ml-1 text-xs font-semibold text-brand-600">· fixed by HR</span>}{d.extraDay > 0 && <span className="ml-1 text-xs font-semibold text-emerald-700">· +{d.extraDay} day pay</span>}</p>
+                    <p className="text-xs text-slate-500">{d.reason}{d.insideMin > 0 && !d.reason.includes("inside") && ` · ${fmtDur(d.insideMin)} inside ${d.classes ? "classes" : "shift"}`}</p>
+                  </div>
+                  <div className="flex items-center gap-2 text-right text-xs text-slate-600">
+                    <span>{d.punchTimes.map(minutesToTime).join(" · ") || "—"}</span>
+                    {d.pending ? <span className="font-semibold text-slate-400">Today</span> : <StatusChip status={d.status} />}
+                  </div>
                 </div>
-                <div className="flex items-center gap-2 text-right text-xs text-slate-600">
-                  <span>{d.punchTimes.map(minutesToTime).join(" · ") || "—"}</span>
-                  {d.pending ? <span className="font-semibold text-slate-400">Today</span> : <StatusChip status={d.status} />}
-                </div>
+                {admin && !isSelf && fixable(d.status) && (
+                  <details className="mt-1" open={focusDay === d.date}>
+                    <summary className="cursor-pointer text-xs font-semibold text-brand-600">Fix this day</summary>
+                    <ActionForm action={requestCorrection} submit="Save fix" className="mt-2 grid gap-2 rounded-xl bg-slate-50 p-3 sm:grid-cols-2">
+                      <input type="hidden" name="employee_id" value={id} />
+                      <CorrectionFields fixedDate={d.date} hr />
+                    </ActionForm>
+                  </details>
+                )}
+                {isSelf && !d.pending && fixable(d.status) && d.status !== "P" && d.status !== "WO" && d.status !== "PH" && d.date >= cycleForDate(today).start && (
+                  <Link href={`/leave?fix=${d.date}#fix`} className="mt-1 inline-block text-xs font-semibold text-brand-600">Ask to fix this day →</Link>
+                )}
               </li>
             ))}
           </ul>
@@ -168,6 +198,58 @@ export default async function EmployeePage({ params, searchParams }: PageProps<"
       </section>
 
       <div className="grid gap-5 lg:grid-cols-2">
+        {seesLeave && (
+          <section className="card">
+            <div className="flex items-center justify-between">
+              <h2 className="font-bold">Leave {Number((today <= cycle.end ? today : cycle.end).slice(0, 4))}</h2>
+              {isSelf && <Link href="/leave" className="text-sm font-semibold text-brand-600">Ask for leave →</Link>}
+            </div>
+            <div className="mt-3 grid grid-cols-2 gap-2 text-center">
+              {balances.map((b) => (
+                <div key={b.type} className="rounded-xl bg-slate-50 p-2">
+                  <p className="text-[11px] font-semibold text-slate-500">{LEAVE_NAMES[b.type]}</p>
+                  <p className="text-2xl font-extrabold">{b.left}<span className="text-sm font-semibold text-slate-400">/{b.entitled}</span></p>
+                  <p className="text-[11px] text-slate-500">{b.usedYear} used · {b.usedMonth}/{LEAVE_PER_MONTH} this month{b.waiting ? ` · ${b.waiting} waiting` : ""}</p>
+                </div>
+              ))}
+            </div>
+            {onProbation && <p className="mt-2 text-xs text-amber-700">On probation: leave before {formatDate(emp.probation_end_date)} is unpaid.</p>}
+            {admin && !isSelf && (
+              <details className="mt-3">
+                <summary className="cursor-pointer text-sm font-semibold text-brand-600">Record leave</summary>
+                <ActionForm action={applyLeave} submit="Save leave" className="mt-3 grid gap-3 sm:grid-cols-2">
+                  <input type="hidden" name="employee_id" value={id} />
+                  <Field label="Type">
+                    <select name="leave_type" className="input"><option value="CL">Casual leave</option><option value="SL">Sick leave</option></select>
+                  </Field>
+                  <Field label="Reason"><input name="reason" className="input" /></Field>
+                  <Field label="From"><input type="date" name="from_date" className="input" required /></Field>
+                  <Field label="To"><input type="date" name="to_date" className="input" required /></Field>
+                  <div className="sm:col-span-2">
+                    <Field label="HR note" hint="Only needed to allow leave past the monthly cap, the CL notice or a closed cycle.">
+                      <input name="hr_note" className="input" />
+                    </Field>
+                  </div>
+                </ActionForm>
+              </details>
+            )}
+            {fixRows.length > 0 && (
+              <div className="mt-4">
+                <h3 className="text-sm font-bold">Fixes this cycle</h3>
+                <ul className="mt-2 space-y-2 text-sm">
+                  {fixRows.map((f) => (
+                    <li key={f.id} className="rounded-xl bg-slate-50 px-3 py-2">
+                      <b>{formatDate(f.work_date)}</b>: {f.kind === "punch" ? `punch added at ${f.punch_time?.slice(0, 5)}` : `set to ${f.set_status}`}
+                      <span className="block text-xs text-slate-500">{f.reason}</span>
+                      {admin && !isSelf && <RequestActions action={decideRequest} table="correction" id={f.id} withNote={false} choices={[{ decision: "cancel", label: "Undo" }]} />}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </section>
+        )}
+
         <section className="card">
           <h2 className="font-bold">Job</h2>
           <dl className="mt-3 grid grid-cols-2 gap-3 text-sm">
