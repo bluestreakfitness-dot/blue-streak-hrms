@@ -113,7 +113,7 @@ export function offerBlocks(o: Offer): Block[] {
 
     { kind: "h", text: "3. Leave Policy" },
     { kind: "p", runs: [{ text: "a) Prior Intimation", bold: true }] },
-    { kind: "li", runs: [{ text: `Leave must be applied for through the Blue Streak HRMS app at least ${CL_NOTICE_WORKING_DAYS} working days in advance, and approved by your manager and HR.` }] },
+    { kind: "li", runs: [{ text: `Leave must be applied for through the Blue Streak HRMS app and approved by your manager and HR. Casual leave must be applied for at least ${CL_NOTICE_WORKING_DAYS} working days in advance; sick leave may be applied for on the day.` }] },
     { kind: "li", runs: [{ text: "You must also inform your Superior and HR accordingly." }] },
     { kind: "li", runs: [{ text: `After probation, employees are allowed ${LEAVE_PER_YEAR} Sick Leaves (SL) and ${LEAVE_PER_YEAR} Casual Leaves (CL) in a calendar year, with at most 2 of each in a month. Unused leave lapses at the end of the year.` }] },
     { kind: "p", runs: [{ text: "b) Emergency Leave", bold: true }] },

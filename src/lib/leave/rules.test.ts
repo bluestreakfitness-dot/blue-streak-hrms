@@ -22,7 +22,7 @@ describe("leave days", () => {
 
 describe("leave checks", () => {
   it("allows 2 CL in a month with enough notice", () => {
-    const r = checkLeave({ ...base, type: "CL", dates: ["2026-12-09", "2026-12-10"], booked: [] });
+    const r = checkLeave({ ...base, type: "CL", dates: ["2026-12-10", "2026-12-11"], booked: [] });
     expect(r.problems).toEqual([]);
     expect(r.paid).toHaveLength(2);
   });
@@ -35,8 +35,10 @@ describe("leave checks", () => {
     const booked: BookedDay[] = [{ date: "2026-11-25", type: "SL" }, { date: "2026-11-26", type: "SL" }];
     expect(checkLeave({ ...base, type: "SL", dates: ["2026-12-01"], booked }).problems).toEqual([]);
   });
-  it("needs 2 working days' notice for CL, none for SL", () => {
+  it("needs 3 working days' notice for CL, none for SL", () => {
     expect(checkLeave({ ...base, type: "CL", dates: ["2026-12-08"], booked: [] }).problems.map((p) => p.code)).toEqual(["notice"]);
+    expect(checkLeave({ ...base, type: "CL", dates: ["2026-12-09"], booked: [] }).problems.map((p) => p.code)).toEqual(["notice"]);
+    expect(checkLeave({ ...base, type: "CL", dates: ["2026-12-10"], booked: [] }).problems).toEqual([]);
     expect(checkLeave({ ...base, type: "SL", dates: ["2026-12-07"], booked: [] }).problems).toEqual([]);
   });
   it("stops at the yearly balance of 12", () => {

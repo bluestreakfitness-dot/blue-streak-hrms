@@ -15,7 +15,7 @@ export const LEAVE_NAMES: Record<LeaveType, string> = { SL: "Sick leave", CL: "C
 export const LEAVE_PER_YEAR = 12;
 export const LEAVE_PER_MONTH = 2;
 /** CL must start at least this many working days after the day it is asked for. */
-export const CL_NOTICE_WORKING_DAYS = 2;
+export const CL_NOTICE_WORKING_DAYS = 3;
 
 /** A leave day already booked (approved, or still waiting for approval). */
 export type BookedDay = { date: ISODate; type: LeaveType };
