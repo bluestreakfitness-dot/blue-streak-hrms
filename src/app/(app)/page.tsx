@@ -129,7 +129,21 @@ async function EmployeeHome({ user }: { user: CurrentUser }) {
   if (!emp) redirect("/login?error=no-access");
   const today = todayIST();
   const cycle = cycleForDate(today);
-  const { days, summary } = await employeeAttendance(emp, cycle.start, cycle.end);
+  let loaded: Awaited<ReturnType<typeof employeeAttendance>>;
+  try {
+    loaded = await employeeAttendance(emp, cycle.start, cycle.end);
+  } catch (e) {
+    // Keep the rest of the home page working and say what failed (usually a database update not yet run).
+    return (
+      <div className="space-y-5">
+        <p role="alert" className="rounded-2xl bg-rose-50 p-4 text-sm text-rose-800">
+          Your attendance couldn&apos;t load right now. Please tell HR. Details: {(e as Error).message}
+        </p>
+        <Community user={user} />
+      </div>
+    );
+  }
+  const { days, summary } = loaded;
   const todayRow = days.find((d) => d.date === today);
   const streak = (() => {
     let n = 0;
