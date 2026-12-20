@@ -21,7 +21,7 @@ Phase 1 (this code) covers:
 Phase 2 adds:
 
 - **Leave** (`/leave`, rules in `src/lib/leave/rules.ts` with tests): 12 SL + 12 CL a calendar year, at most
-  2 of each a calendar month, CL 2 working days ahead, SL on the day or after, leave in probation unpaid (UL).
+  2 of each a calendar month, CL 3 working days ahead, SL on the day or after, leave in probation unpaid (UL).
   Sundays and holidays inside a request don't count. HR can record leave past the cap or notice with a note.
 - **Attendance fixes**: employees ask to add a missing punch or change a day; HR can fix any day on the
   profile ("Fix this day"). An added punch is stored as a separate manual punch, so eSSL data stays untouched,
