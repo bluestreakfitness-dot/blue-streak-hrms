@@ -39,6 +39,13 @@ Phase 2 adds:
   (terms from the Roorkee Sports Complex sample) downloads as Word on the branch's own letterhead, or prints.
   "Accepted: add as employee" opens the new-employee form already filled in. Letterhead templates live in
   `src/letterheads/` and are rebuilt with `python3 scripts/build-letterheads.py <folder of letterheads>`.
+- **Notice board** (`/notices`): HR posts to all branches or chosen ones, can pin, schedule and expire notices,
+  and can ask staff to confirm they've read a policy; "Who has read it" lists read and confirmed times.
+- **Birthdays and anniversaries**: the home page shows today's and this week's across all branches, with a
+  Congratulate button; the person sees everyone's wishes on their day. Birth year is never shown.
+- **Weekly puzzle** (`/puzzle`): HR schedules puzzles ahead; staff see a countdown, then the question at the drop
+  time. The server checks answers (3 tries, 30 s wait after a wrong one) and times them to the millisecond; the
+  winner and next 9 show on a leaderboard. HR and the author can't play because they can see the answers.
 
 ## Stack
 
