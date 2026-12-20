@@ -7,6 +7,7 @@ import { formatDate, hoursSince, minutesToTime, toIST, todayIST } from "@/lib/at
 import { employeeAttendance } from "@/lib/data";
 import { isAdminRole } from "@/lib/roles";
 import { EmptyState, Pill, Stat, StatusChip } from "@/components/ui";
+import { Community } from "@/components/Community";
 
 export default async function HomePage({ searchParams }: PageProps<"/">) {
   const user = await getCurrentUser();
@@ -77,6 +78,8 @@ async function StaffHome({ user }: { user: CurrentUser }) {
         )}
         <Stat label="Today" value={formatDate(today).replace(/ \d{4}$/, "")} hint="IST" />
       </div>
+
+      <Community user={user} />
 
       <section>
         <div className="mb-3 flex items-center justify-between">
@@ -167,6 +170,7 @@ async function EmployeeHome({ user }: { user: CurrentUser }) {
           Heads up: you've used both free late strikes. From the next one, late minutes are deducted from salary.
         </p>
       )}
+      <Community user={user} />
       <div className="card">
         <div className="flex items-center justify-between">
           <h2 className="font-bold">Last few days</h2>

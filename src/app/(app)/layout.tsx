@@ -12,6 +12,8 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
       nav.push({ href: "/leave", label: "Leave", icon: "🌴" });
       nav.push({ href: "/salary", label: "Salary", icon: "💰" });
     }
+    nav.push({ href: "/notices", label: "Notices", icon: "📢" });
+    nav.push({ href: "/puzzle", label: "Puzzle", icon: "🧩" });
   } else {
     nav.push({ href: "/employees", label: "People", icon: "👥" });
     nav.push({ href: "/attendance", label: "Attendance", icon: "📅" });
@@ -19,6 +21,8 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
     if (seesPay(user.role)) nav.push({ href: "/payroll", label: "Payroll", icon: "💰" });
     if (seesPay(user.role)) nav.push({ href: "/offers", label: "Offer letters", icon: "✉️" });
     if (user.role === "owner") nav.push({ href: "/approvals", label: "Salary approvals", icon: "✅" });
+    nav.push({ href: "/notices", label: "Notice board", icon: "📢" });
+    nav.push({ href: "/puzzle", label: "Weekly puzzle", icon: "🧩" });
     if (isAdminRole(user.role)) {
       nav.push({ href: "/attendance/import", label: "Import", icon: "⬆️" });
       nav.push({ href: "/settings", label: "Settings", icon: "⚙️" });
