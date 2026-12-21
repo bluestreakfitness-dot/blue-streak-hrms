@@ -12,7 +12,13 @@ export type LeaveRequestRow = {
   reason: string | null;
   status: "pending" | "recommended" | "approved" | "rejected" | "cancelled";
   hr_note: string | null;
+  recommend_note: string | null;
+  recommended_by: string | null;
+  recommended_at: string | null;
   decision_note: string | null;
+  decided_by: string | null;
+  decided_at: string | null;
+  skipped_manager: boolean;
   created_at: string;
 };
 
@@ -25,7 +31,13 @@ export type CorrectionRow = {
   set_status: "P" | "HD" | "A" | null;
   reason: string;
   status: LeaveRequestRow["status"];
+  recommend_note: string | null;
+  recommended_by: string | null;
+  recommended_at: string | null;
   decision_note: string | null;
+  decided_by: string | null;
+  decided_at: string | null;
+  skipped_manager: boolean;
   created_at: string;
 };
 

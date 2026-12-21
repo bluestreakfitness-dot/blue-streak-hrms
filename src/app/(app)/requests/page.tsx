@@ -1,11 +1,11 @@
 import Link from "next/link";
 import { requireRole } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
-import { cycleForDate, cycleLabel } from "@/lib/attendance/cycle";
-import { formatDate, minutesToTime, todayIST } from "@/lib/attendance/dates";
+import { cycleByName, cycleForDate, cycleLabel, shiftCycle } from "@/lib/attendance/cycle";
+import { formatDate, minutesToTime, todayIST, toIST } from "@/lib/attendance/dates";
 import { attendanceForEmployees, listBranches, pickBranch } from "@/lib/data";
 import { leaveBalances, leaveDates } from "@/lib/leave/rules";
-import { bookedLeave, type CorrectionRow, type LeaveRequestRow } from "@/lib/requests";
+import { bookedLeave, REQUEST_STATUS_LABEL, REQUEST_TONE, type CorrectionRow, type LeaveRequestRow } from "@/lib/requests";
 import { isAdminRole } from "@/lib/roles";
 import { RequestActions } from "@/components/RequestActions";
 import { EmptyState, PageHeader, Pill, StatusChip } from "@/components/ui";
@@ -13,18 +13,43 @@ import { decideRequest } from "../leave/actions";
 
 export const metadata = { title: "Requests" };
 
-type Emp = { full_name: string; employee_code: string; branch_id: string; weekly_off: number; probation_end_date: string | null; branches: { name: string } | null };
+type Emp = { full_name: string; employee_code: string; branch_id: string; user_id: string | null; weekly_off: number; probation_end_date: string | null; branches: { name: string } | null };
+
+const EMP_COLS = "employees!inner(full_name, employee_code, branch_id, user_id, weekly_off, probation_end_date, branches(name))";
+
+function Who({ e, id }: { e: Emp; id: string }) {
+  return (
+    <p><Link href={`/employees/${id}`} className="font-bold">{e.full_name}</Link>
+      <span className="text-sm text-slate-500"> · {e.employee_code} · {e.branches?.name}</span></p>
+  );
+}
+
+function fixText(r: CorrectionRow) {
+  return r.kind === "punch" ? `Add a punch at ${r.punch_time?.slice(0, 5)}` : `Mark the day ${r.set_status}`;
+}
+
+function Tabs({ view, waiting }: { view: "waiting" | "attended"; waiting: number | null }) {
+  const cls = (on: boolean) => `rounded-full px-4 py-1.5 text-sm font-semibold ${on ? "bg-slate-900 text-white" : "bg-white text-slate-600 ring-1 ring-slate-200"}`;
+  return (
+    <div className="flex gap-2">
+      <Link href="/requests" className={cls(view === "waiting")}>Waiting{waiting !== null && ` · ${waiting}`}</Link>
+      <Link href="/requests?view=attended" className={cls(view === "attended")}>Attended requests</Link>
+    </div>
+  );
+}
 
 export default async function RequestsPage({ searchParams }: PageProps<"/requests">) {
   const user = await requireRole("owner", "hr_admin", "branch_manager");
-  const admin = isAdminRole(user.role);
   const sp = await searchParams;
+  if (sp.view === "attended") {
+    return <Attended user={user} branchParam={typeof sp.branch === "string" ? sp.branch : undefined} cycleParam={typeof sp.cycle === "string" ? sp.cycle : undefined} />;
+  }
+  const admin = isAdminRole(user.role);
   const supabase = await createClient();
   const waitingFor = admin ? ["pending", "recommended"] : ["pending"];
-  const empCols = "employees(full_name, employee_code, branch_id, weekly_off, probation_end_date, branches(name))";
   const [{ data: leaves }, { data: fixes }] = await Promise.all([
-    supabase.from("leave_requests").select(`*, ${empCols}`).in("status", waitingFor).order("from_date"),
-    supabase.from("attendance_corrections").select(`*, ${empCols}`).in("status", waitingFor).order("work_date"),
+    supabase.from("leave_requests").select(`*, ${EMP_COLS}`).in("status", waitingFor).order("from_date"),
+    supabase.from("attendance_corrections").select(`*, ${EMP_COLS}`).in("status", waitingFor).order("work_date"),
   ]);
   // Branch managers can't act on their own requests.
   const leaveRows = ((leaves ?? []) as (LeaveRequestRow & { employees: Emp })[]).filter((r) => r.employee_id !== user.employeeId || user.role === "owner");
@@ -40,22 +65,37 @@ export default async function RequestsPage({ searchParams }: PageProps<"/request
     balances.set(id, b.map((x) => `${x.type} ${x.left} left (${x.usedMonth} this month)`).join(" · "));
   }));
 
-  const actions = (status: string) => admin
-    ? [{ decision: "approve" as const, label: "Approve", tone: "primary" as const }, { decision: "reject" as const, label: "Reject" }]
-    : status === "pending" ? [{ decision: "recommend" as const, label: "Recommend", tone: "primary" as const }, { decision: "reject" as const, label: "Reject" }] : [];
-  const stage = (r: { status: string }) => r.status === "recommended"
+  // For HR: which pending requests have a branch manager who should recommend them first.
+  // (A branch with no manager login, or whose only manager is the person asking, comes straight to HR.)
+  const managerKey = (e: Emp) => `${e.branch_id}|${e.user_id ?? ""}`;
+  const hasManager = new Map<string, boolean>();
+  if (admin) {
+    const pending = [...leaveRows, ...fixRows].filter((r) => r.status === "pending");
+    await Promise.all([...new Set(pending.map((r) => managerKey(r.employees)))].map(async (k) => {
+      const r = pending.find((x) => managerKey(x.employees) === k)!;
+      const { data } = await supabase.rpc("branch_has_manager", { b: r.employees.branch_id, but_not: r.employees.user_id });
+      hasManager.set(k, data === true);
+    }));
+  }
+  const skipsManager = (r: { status: string; employees: Emp }) => admin && r.status === "pending" && hasManager.get(managerKey(r.employees)) === true;
+
+  const actions = (r: { status: string; employees: Emp }) => admin
+    ? [{ decision: "approve" as const, label: skipsManager(r) ? "Approve without manager" : "Approve", tone: "primary" as const }, { decision: "reject" as const, label: "Reject" }]
+    : r.status === "pending" ? [{ decision: "recommend" as const, label: "Recommend", tone: "primary" as const }, { decision: "reject" as const, label: "Reject" }] : [];
+  const notePlaceholder = (r: { status: string; employees: Emp }) => skipsManager(r) ? "Reason, needed to approve without the manager" : "Comment (optional)";
+  const stage = (r: { status: string; employees: Emp; recommend_note: string | null }) => r.status === "recommended"
     ? <Pill tone="blue">Recommended by manager</Pill>
-    : <Pill tone="amber">{admin ? "Manager hasn't seen it yet" : "Waiting for you"}</Pill>;
-  const who = (e: Emp, id: string) => (
-    <p><Link href={`/employees/${id}`} className="font-bold">{e.full_name}</Link>
-      <span className="text-sm text-slate-500"> · {e.employee_code} · {e.branches?.name}</span></p>
-  );
+    : !admin ? <Pill tone="amber">Waiting for you</Pill>
+    : skipsManager(r) ? <Pill tone="amber">Waiting for branch manager</Pill>
+    : <Pill tone="slate">No branch manager, comes to you</Pill>;
+  const managerNote = (r: { recommend_note: string | null }) => r.recommend_note && <p className="text-sm text-slate-600">Manager: “{r.recommend_note}”</p>;
 
   return (
     <div className="space-y-6">
       <PageHeader title="Requests" subtitle={admin
         ? "Leave and attendance fixes. Branch managers recommend; you give the final approval."
         : "Leave and attendance fixes from your branch. Recommend them, and HR gives the final approval."} />
+      <Tabs view="waiting" waiting={leaveRows.length + fixRows.length} />
 
       <section>
         <h2 className="mb-3 text-lg font-bold">Leave <span className="text-slate-400">{leaveRows.length}</span></h2>
@@ -65,14 +105,15 @@ export default async function RequestsPage({ searchParams }: PageProps<"/request
               const n = leaveDates(r.from_date, r.to_date, r.employees.weekly_off).length;
               return (
                 <li key={r.id} className="card">
-                  <div className="flex flex-wrap items-start justify-between gap-2">{who(r.employees, r.employee_id)}{stage(r)}</div>
+                  <div className="flex flex-wrap items-start justify-between gap-2"><Who e={r.employees} id={r.employee_id} />{stage(r)}</div>
                   <p className="mt-1 font-semibold">
                     <StatusChip status={r.leave_type} /> {formatDate(r.from_date)}{r.to_date !== r.from_date && ` to ${formatDate(r.to_date)}`}
                     <span className="font-normal text-slate-500"> · {n} day{n === 1 ? "" : "s"}</span>
                   </p>
                   {r.reason && <p className="text-sm text-slate-600">“{r.reason}”</p>}
+                  {managerNote(r)}
                   <p className="mt-1 text-xs text-slate-500">{balances.get(r.employee_id)}</p>
-                  <RequestActions action={decideRequest} table="leave" id={r.id} choices={actions(r.status)} />
+                  <RequestActions action={decideRequest} table="leave" id={r.id} choices={actions(r)} notePlaceholder={notePlaceholder(r)} />
                 </li>
               );
             })}
@@ -86,13 +127,14 @@ export default async function RequestsPage({ searchParams }: PageProps<"/request
           <ul className="space-y-3">
             {fixRows.map((r) => (
               <li key={r.id} className="card">
-                <div className="flex flex-wrap items-start justify-between gap-2">{who(r.employees, r.employee_id)}{stage(r)}</div>
+                <div className="flex flex-wrap items-start justify-between gap-2"><Who e={r.employees} id={r.employee_id} />{stage(r)}</div>
                 <p className="mt-1 font-semibold">
                   <Link href={`/employees/${r.employee_id}?day=${r.work_date}#d-${r.work_date}`} className="underline decoration-slate-300">{formatDate(r.work_date)}</Link>
-                  {" · "}{r.kind === "punch" ? `Add a punch at ${r.punch_time?.slice(0, 5)}` : `Mark the day ${r.set_status}`}
+                  {" · "}{fixText(r)}
                 </p>
                 <p className="text-sm text-slate-600">“{r.reason}”</p>
-                <RequestActions action={decideRequest} table="correction" id={r.id} choices={actions(r.status)} />
+                {managerNote(r)}
+                <RequestActions action={decideRequest} table="correction" id={r.id} choices={actions(r)} notePlaceholder={notePlaceholder(r)} />
               </li>
             ))}
           </ul>
@@ -100,6 +142,130 @@ export default async function RequestsPage({ searchParams }: PageProps<"/request
       </section>
 
       {admin && <Exceptions branchParam={typeof sp.branch === "string" ? sp.branch : undefined} user={user} />}
+    </div>
+  );
+}
+
+function when(ts: string | null) {
+  if (!ts) return "";
+  const t = toIST(ts);
+  return `${formatDate(t.date)}, ${minutesToTime(t.minute)}`;
+}
+
+/** Requests that were approved, rejected or cancelled, for one salary cycle (by the day asked for). */
+async function Attended({ user, branchParam, cycleParam }: { user: { role: string; branchIds: string[] }; branchParam?: string; cycleParam?: string }) {
+  const supabase = await createClient();
+  const branches = (await listBranches()).filter((b) => user.role === "owner" || user.branchIds.length === 0 || user.branchIds.includes(b.id));
+  const branchId = branches.some((b) => b.id === branchParam) ? branchParam : undefined;
+  const m = /^(\d{4})-(\d{2})$/.exec(cycleParam ?? "");
+  const cycle = m ? cycleByName(Number(m[1]), Number(m[2])) : cycleForDate(todayIST());
+  const cycleKey = (c: typeof cycle) => `${c.year}-${String(c.month).padStart(2, "0")}`;
+  const done = ["approved", "rejected", "cancelled"];
+
+  let leaveQ = supabase.from("leave_requests").select(`*, ${EMP_COLS}`).in("status", done)
+    .lte("from_date", cycle.end).gte("to_date", cycle.start).order("from_date", { ascending: false });
+  let fixQ = supabase.from("attendance_corrections").select(`*, ${EMP_COLS}`).in("status", done)
+    .gte("work_date", cycle.start).lte("work_date", cycle.end).order("work_date", { ascending: false });
+  if (branchId) {
+    leaveQ = leaveQ.eq("employees.branch_id", branchId);
+    fixQ = fixQ.eq("employees.branch_id", branchId);
+  }
+  const [{ data: leaves }, { data: fixes }] = await Promise.all([leaveQ, fixQ]);
+  const leaveRows = (leaves ?? []) as (LeaveRequestRow & { employees: Emp })[];
+  const fixRows = (fixes ?? []) as (CorrectionRow & { employees: Emp })[];
+
+  const ids = [...new Set([...leaveRows, ...fixRows].flatMap((r) => [r.recommended_by, r.decided_by]).filter((x): x is string => !!x))];
+  const names = new Map<string, string>();
+  if (ids.length) {
+    const { data } = await supabase.rpc("request_people", { ids });
+    for (const p of (data ?? []) as { user_id: string; name: string }[]) names.set(p.user_id, p.name);
+  }
+  const name = (id: string | null) => (id && names.get(id)) || "Someone";
+  const verb = { approved: "Approved", rejected: "Rejected", cancelled: "Cancelled" } as Record<string, string>;
+
+  const trail = (r: LeaveRequestRow | CorrectionRow) => (
+    <div className="mt-2 space-y-0.5 border-t border-slate-100 pt-2 text-sm text-slate-600">
+      {r.recommended_by && (
+        <p>Recommended by <b>{name(r.recommended_by)}</b> · {when(r.recommended_at)}{r.recommend_note && <> · “{r.recommend_note}”</>}</p>
+      )}
+      {r.decided_by && (
+        <p>{verb[r.status]} by <b>{name(r.decided_by)}</b> · {when(r.decided_at)}{r.decision_note && <> · “{r.decision_note}”</>}</p>
+      )}
+      {!r.recommended_by && r.status === "approved" && !r.skipped_manager && <p className="text-xs text-slate-400">Decided by HR directly.</p>}
+    </div>
+  );
+  const badges = (r: LeaveRequestRow | CorrectionRow) => (
+    <div className="flex flex-wrap gap-1">
+      {r.skipped_manager && <Pill tone="amber">Approved without manager</Pill>}
+      <Pill tone={REQUEST_TONE[r.status]}>{REQUEST_STATUS_LABEL[r.status]}</Pill>
+    </div>
+  );
+  const link = (c: typeof cycle) => `/requests?view=attended&cycle=${cycleKey(c)}${branchId ? `&branch=${branchId}` : ""}`;
+
+  return (
+    <div className="space-y-6">
+      <PageHeader title="Requests" subtitle="Leave and attendance fixes that have been approved, rejected or cancelled." />
+      <Tabs view="attended" waiting={null} />
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <Link href={link(shiftCycle(cycle, -1))} className="btn-secondary" aria-label="Previous cycle">←</Link>
+          <p className="text-sm font-semibold">{cycleLabel(cycle)}</p>
+          <Link href={link(shiftCycle(cycle, 1))} className="btn-secondary" aria-label="Next cycle">→</Link>
+        </div>
+        {branches.length > 1 && (
+          <form className="flex gap-2">
+            <input type="hidden" name="view" value="attended" />
+            <input type="hidden" name="cycle" value={cycleKey(cycle)} />
+            <select name="branch" defaultValue={branchId ?? ""} className="input">
+              <option value="">All branches</option>
+              {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+            </select>
+            <button className="btn-secondary">Show</button>
+          </form>
+        )}
+      </div>
+
+      <section>
+        <h2 className="mb-3 text-lg font-bold">Leave <span className="text-slate-400">{leaveRows.length}</span></h2>
+        {leaveRows.length === 0 ? <EmptyState title="No attended leave in this cycle" /> : (
+          <ul className="space-y-3">
+            {leaveRows.map((r) => {
+              const n = leaveDates(r.from_date, r.to_date, r.employees.weekly_off).length;
+              return (
+                <li key={r.id} className="card">
+                  <div className="flex flex-wrap items-start justify-between gap-2"><Who e={r.employees} id={r.employee_id} />{badges(r)}</div>
+                  <p className="mt-1 font-semibold">
+                    <StatusChip status={r.leave_type} /> {formatDate(r.from_date)}{r.to_date !== r.from_date && ` to ${formatDate(r.to_date)}`}
+                    <span className="font-normal text-slate-500"> · {n} day{n === 1 ? "" : "s"}</span>
+                  </p>
+                  {r.reason && <p className="text-sm text-slate-600">“{r.reason}”</p>}
+                  {trail(r)}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+
+      <section>
+        <h2 className="mb-3 text-lg font-bold">Attendance fixes <span className="text-slate-400">{fixRows.length}</span></h2>
+        {fixRows.length === 0 ? <EmptyState title="No attended fixes in this cycle" /> : (
+          <ul className="space-y-3">
+            {fixRows.map((r) => (
+              <li key={r.id} className="card">
+                <div className="flex flex-wrap items-start justify-between gap-2"><Who e={r.employees} id={r.employee_id} />{badges(r)}</div>
+                <p className="mt-1 font-semibold">
+                  <Link href={`/employees/${r.employee_id}?day=${r.work_date}#d-${r.work_date}`} className="underline decoration-slate-300">{formatDate(r.work_date)}</Link>
+                  {" · "}{fixText(r)}
+                </p>
+                <p className="text-sm text-slate-600">“{r.reason}”</p>
+                {trail(r)}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
     </div>
   );
 }
