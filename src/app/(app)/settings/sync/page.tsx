@@ -4,7 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { formatDate, hoursSince, minutesToTime, toIST } from "@/lib/attendance/dates";
 import { listBranches } from "@/lib/data";
 import { PageHeader, Pill } from "@/components/ui";
-import { toggleAgent } from "../actions";
+import { setDeviceBranch, toggleAgent } from "../actions";
 import { AgentForm } from "./AgentForm";
 
 export const metadata = { title: "eSSL Sync Agents" };
@@ -14,8 +14,9 @@ const when = (iso: string | null) => (iso ? `${formatDate(toIST(iso).date)} ${mi
 export default async function SyncPage() {
   await requireAdmin();
   const supabase = await createClient();
-  const [{ data: agents }, branches, h] = await Promise.all([
+  const [{ data: agents }, { data: devices }, branches, h] = await Promise.all([
     supabase.from("sync_agents").select("id, name, branch_id, is_active, last_seen_at, last_punch_at, last_error, created_at").order("created_at"),
+    supabase.from("devices").select("id, agent_id, device_ref, branch_id, name").order("device_ref"),
     listBranches(),
     headers(),
   ]);
@@ -47,6 +48,29 @@ export default async function SyncPage() {
                     </form>
                   </div>
                 </div>
+                {(devices ?? []).some((d) => d.agent_id === a.id) && (
+                  <div className="mt-3 border-t border-slate-100 pt-3">
+                    <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">Machines on this PC</p>
+                    <ul className="space-y-2">
+                      {(devices ?? []).filter((d) => d.agent_id === a.id).map((d) => (
+                        <li key={d.id}>
+                          <form action={setDeviceBranch} className="flex flex-wrap items-center gap-2 text-sm">
+                            <input type="hidden" name="id" value={d.id} />
+                            <span className="min-w-0 flex-1">
+                              <span className="font-semibold">Machine {d.device_ref}</span>
+                              {d.name && <span className="text-slate-500"> · {d.name}</span>}
+                            </span>
+                            <select name="branch_id" defaultValue={d.branch_id} className="input w-auto py-1 text-sm" aria-label={`Branch for machine ${d.device_ref}`}>
+                              {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                            </select>
+                            <button className="text-xs font-semibold text-brand-600">Save</button>
+                          </form>
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="mt-2 text-xs text-slate-400">Punches from each machine count for the branch picked here. Changing it also moves punches already received from that machine.</p>
+                  </div>
+                )}
               </li>
             );
           })}
