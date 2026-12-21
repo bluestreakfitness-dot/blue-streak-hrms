@@ -13,7 +13,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import sql from "mssql";
 
-const VERSION = "1.2.0";
+const VERSION = "1.3.0";
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 const CONFIG_PATH = path.join(DIR, "config.json");
 const STATE_PATH = path.join(DIR, "state.json");
@@ -33,9 +33,28 @@ function loadJson(p, fallback) {
   }
 }
 
-const config = loadJson(CONFIG_PATH, null);
-if (!config) {
+let config;
+if (!fs.existsSync(CONFIG_PATH)) {
   console.error(`No config.json next to agent.mjs. Copy config.example.json to config.json and fill it in.`);
+  process.exit(1);
+}
+try {
+  config = JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8").replace(/^\uFEFF/, ""));
+} catch (e) {
+  console.error(`config.json has a typo: ${e.message}`);
+  console.error(`Usually a missing " or , near that line. Compare it with config.example.json.`);
+  process.exit(1);
+}
+
+// The token can live in token.txt (easier to paste into: anything around it, even line breaks, is ignored)
+// or in config.json. Only the bsa_... part is used.
+const TOKEN_PATH = path.join(DIR, "token.txt");
+const findToken = (text) => String(text ?? "").match(/bsa_[A-Za-z0-9_-]{20,}/)?.[0] ?? null;
+config.token = (fs.existsSync(TOKEN_PATH) && findToken(fs.readFileSync(TOKEN_PATH, "utf8"))) || findToken(config.token);
+const needsToken = !args.has("--report") && !args.has("--check") && !args.has("--dry-run");
+if (needsToken && !config.token) {
+  console.error(`No agent token found. In the HRMS go to Settings > eSSL Sync Agents > Add an agent, copy the token
+(it starts with bsa_) and paste it into token.txt next to agent.mjs:  notepad token.txt`);
   process.exit(1);
 }
 const logs = { tablePattern: "DeviceLogs_{M}_{YYYY}", idColumn: "DeviceLogId", userColumn: "UserId",
