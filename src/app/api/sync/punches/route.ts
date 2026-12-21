@@ -8,7 +8,9 @@ import type { ParsedPunch } from "@/lib/import/types";
 // Receives punches from a Sync Agent (sync-agent/ in this repository).
 // Auth: "Authorization: Bearer <agent token>". Only a SHA-256 hash of the token is stored.
 // Body: { punches: [{ enrolmentNo, time: "2026-12-01T06:02:33" (IST wall clock), deviceRef? }],
-//         directory?: [{ enrolmentNo, name, department? }], agentVersion?, error? }
+//         directory?: [{ enrolmentNo, name, department? }], devices?: [{ deviceRef, name?, serial? }],
+//         agentVersion?, error? }
+// New machines are filed under the agent's branch; an admin can move them on Settings > eSSL Sync Agents.
 // An empty punches array is a heartbeat.
 
 const body = z.object({
@@ -22,6 +24,11 @@ const body = z.object({
     name: z.string().max(120),
     department: z.string().max(120).optional(),
   })).max(5000).optional(),
+  devices: z.array(z.object({
+    deviceRef: z.string().trim().min(1).max(64),
+    name: z.string().max(120).optional(),
+    serial: z.string().max(64).optional(),
+  })).max(500).optional(),
   agentVersion: z.string().max(32).optional(),
   error: z.string().max(500).optional(),
 });
@@ -40,6 +47,19 @@ export async function POST(req: NextRequest) {
     parsed = body.parse(await req.json());
   } catch (e) {
     return NextResponse.json({ error: "Bad request", detail: e instanceof z.ZodError ? e.issues.slice(0, 3) : String(e) }, { status: 400 });
+  }
+
+  if (parsed.devices?.length) {
+    const label = (d: { name?: string; serial?: string }) =>
+      [d.name?.trim(), d.serial?.trim() && `SN ${d.serial.trim()}`].filter(Boolean).join(" · ") || null;
+    const { data: known } = await admin.from("devices").select("device_ref").eq("agent_id", agent.id);
+    const have = new Set((known ?? []).map((d) => d.device_ref));
+    const fresh = parsed.devices.filter((d) => !have.has(d.deviceRef))
+      .map((d) => ({ agent_id: agent.id, device_ref: d.deviceRef, branch_id: agent.branch_id, name: label(d) }));
+    if (fresh.length) await admin.from("devices").insert(fresh);
+    for (const d of parsed.devices.filter((x) => have.has(x.deviceRef) && label(x))) {
+      await admin.from("devices").update({ name: label(d) }).eq("agent_id", agent.id).eq("device_ref", d.deviceRef);
+    }
   }
 
   const { data: devices } = await admin.from("devices").select("device_ref, branch_id").eq("agent_id", agent.id);

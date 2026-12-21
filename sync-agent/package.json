@@ -1,6 +1,6 @@
 {
   "name": "blue-streak-sync-agent",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "Reads new punches from the eTimeTrack Lite SQL Server database and sends them to Blue Streak HRMS.",
   "type": "module",
@@ -9,7 +9,8 @@
   "scripts": {
     "start": "node agent.mjs",
     "check": "node agent.mjs --check",
-    "dry-run": "node agent.mjs --once --dry-run"
+    "dry-run": "node agent.mjs --once --dry-run",
+    "report": "node agent.mjs --report"
   },
   "dependencies": {
     "mssql": "^12.8.9"

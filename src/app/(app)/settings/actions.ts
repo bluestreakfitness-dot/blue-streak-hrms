@@ -224,3 +224,22 @@ export async function toggleAgent(form: FormData) {
   await supabase.from("sync_agents").update({ is_active: form.get("active") === "true" }).eq("id", String(form.get("id")));
   revalidatePath("/settings/sync");
 }
+
+/** Moves one eSSL machine (as reported by a Sync Agent) to another branch, along with the punches
+ *  that agent already sent from it, so attendance shows up under the right branch. */
+export async function setDeviceBranch(form: FormData) {
+  await requireAdmin();
+  const supabase = await createClient();
+  const id = String(form.get("id"));
+  const to = String(form.get("branch_id"));
+  const { data: device } = await supabase.from("devices").select("device_ref, branch_id, agent_id").eq("id", id).maybeSingle();
+  if (!device || device.branch_id === to) return;
+  const { data: agent } = await supabase.from("sync_agents").select("branch_id").eq("id", device.agent_id).maybeSingle();
+  await supabase.from("devices").update({ branch_id: to }).eq("id", id);
+  // raw_punches has no update policy for signed-in users, so the move runs with the admin client.
+  const admin = createAdminClient();
+  const from = [...new Set([device.branch_id, agent?.branch_id].filter(Boolean))];
+  await admin.from("raw_punches").update({ branch_id: to })
+    .in("branch_id", from).eq("device_ref", device.device_ref).eq("source", "agent");
+  revalidatePath("/settings/sync");
+}

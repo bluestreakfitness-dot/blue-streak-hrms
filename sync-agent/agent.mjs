@@ -6,13 +6,14 @@
 //   node agent.mjs --once     one pass, then exit (for Task Scheduler)
 //   node agent.mjs --check    test the database connection and list punch tables
 //   node agent.mjs --dry-run  read and print, send nothing, save nothing
+//   node agent.mjs --report   write report.txt describing the database layout (no personal data)
 
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import sql from "mssql";
 
-const VERSION = "1.0.0";
+const VERSION = "1.1.0";
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 const CONFIG_PATH = path.join(DIR, "config.json");
 const STATE_PATH = path.join(DIR, "state.json");
@@ -126,21 +127,60 @@ async function syncTable(pool, table) {
   return sent;
 }
 
+async function columnsOf(pool, table) {
+  const r = await pool.request().input("t", sql.NVarChar, table)
+    .query("SELECT COLUMN_NAME AS name, DATA_TYPE AS type FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = @t ORDER BY ORDINAL_POSITION");
+  return r.recordset;
+}
+
+/** eTimeTrack punches carry the code typed into the machine (EmployeeCodeInDevice), which can differ
+ *  from the HR code (EmployeeCode). Use the machine code when the table has it. */
+async function directoryQuery(pool) {
+  if (config.directory?.query) return config.directory.query;
+  const cols = new Set((await columnsOf(pool, "Employees")).map((c) => c.name.toLowerCase()));
+  const code = cols.has("employeecodeindevice") ? "EmployeeCodeInDevice" : "EmployeeCode";
+  return `SELECT ${code} AS code, EmployeeName AS name FROM Employees`;
+}
+
+/** The machines eTimeTrack knows, so the HRMS can tell which branch each punch came from. */
+async function readDevices(pool) {
+  if (!(await tableExists(pool, "Devices"))) return [];
+  const cols = (await columnsOf(pool, "Devices")).map((c) => c.name);
+  const pick = (...names) => cols.find((c) => names.includes(c.toLowerCase()));
+  const id = pick("deviceid");
+  if (!id) return [];
+  const name = pick("devicefname", "devicename", "devicesname");
+  const serial = pick("serialnumber", "deviceserialno", "serialno");
+  const r = await pool.request().query(`SELECT ${ident(id)} AS id${name ? `, ${ident(name)} AS name` : ""}${serial ? `, ${ident(serial)} AS serial` : ""} FROM Devices`);
+  return r.recordset.filter((d) => d.id !== null).map((d) => ({
+    deviceRef: String(d.id).trim(),
+    ...(d.name ? { name: String(d.name).trim().slice(0, 120) } : {}),
+    ...(d.serial ? { serial: String(d.serial).trim().slice(0, 64) } : {}),
+  }));
+}
+
 async function syncDirectory(pool) {
-  if (!config.directory?.enabled) return;
+  if (config.directory?.enabled === false) return;
   const day = new Date().toISOString().slice(0, 10);
   if (state.directoryAt === day) return;
+  let devices = [];
   try {
-    const r = await pool.request().query(config.directory.query);
+    devices = await readDevices(pool);
+  } catch (e) {
+    log(`Couldn't read the machine list (not required): ${e.message}`);
+  }
+  try {
+    const r = await pool.request().query(await directoryQuery(pool));
     const directory = r.recordset
       .filter((x) => x.code !== null && x.code !== undefined)
       .map((x) => ({ enrolmentNo: String(x.code).trim(), name: String(x.name ?? "").trim() }));
-    await post({ punches: [], directory });
+    await post({ punches: [], directory, devices });
     state.directoryAt = day;
     saveState();
-    log(`Sent ${directory.length} names from eTimeTrack`);
+    log(`Sent ${directory.length} names and ${devices.length} machines from eTimeTrack`);
   } catch (e) {
     log(`Couldn't read employee names (not required): ${e.message}`);
+    if (devices.length) await post({ punches: [], devices }).catch(() => {});
   }
 }
 
@@ -148,9 +188,10 @@ async function pass() {
   let pool;
   try {
     pool = await sql.connect({ ...config.sql, options: { encrypt: false, trustServerCertificate: true, ...(config.sql.options ?? {}) } });
+    // Names and machines first, so the HRMS knows each machine's branch before its punches arrive.
+    await syncDirectory(pool);
     let total = 0;
     for (const t of tablesToRead()) total += await syncTable(pool, t);
-    await syncDirectory(pool);
     if (total === 0) await post({ punches: [] }); // heartbeat: shows the agent is alive
   } catch (e) {
     log(`Error: ${e.message}`);
@@ -161,6 +202,119 @@ async function pass() {
     }
   } finally {
     await pool?.close();
+  }
+}
+
+const SECRET = /pass|pwd|key|secret|token/i;
+
+/** Writes report.txt: what the database looks like, so the agent can be matched to it.
+ *  Table and column names, machine list, punch counts. No names, salaries or passwords. */
+async function report() {
+  const lines = [];
+  const out = (...a) => { lines.push(a.join(" ")); console.log(...a); };
+  const section = (t) => out(`\n== ${t} ==`);
+  const cfgSql = { ...config.sql, options: { encrypt: false, trustServerCertificate: true, ...(config.sql.options ?? {}) } };
+  out(`Blue Streak Sync Agent ${VERSION} report, ${new Date().toISOString()}`);
+  out(`Node ${process.version}, ${process.platform}`);
+  out(`Server ${config.sql.server}${config.sql.instanceName ? `\\${config.sql.instanceName}` : ""}${config.sql.port ? `:${config.sql.port}` : ""}, database ${config.sql.database}`);
+  let pool;
+  try {
+    pool = await new sql.ConnectionPool(cfgSql).connect();
+  } catch (e) {
+    out(`Couldn't open database "${config.sql.database}": ${e.message}`);
+    try {
+      const rest = { ...cfgSql, database: undefined };
+      const p = await new sql.ConnectionPool(rest).connect();
+      const r = await p.request().query("SELECT name FROM sys.databases ORDER BY name");
+      out("Databases on this server:", r.recordset.map((x) => x.name).join(", "));
+      await p.close();
+    } catch (e2) {
+      out(`Couldn't reach the server at all: ${e2.message}`);
+    }
+    return finish();
+  }
+  try {
+    const v = await pool.request().query("SELECT @@VERSION AS v, DB_NAME() AS db");
+    out(String(v.recordset[0].v).split("\n")[0].trim());
+    const dbs = await pool.request().query("SELECT name FROM sys.databases ORDER BY name");
+    out("Databases on this server:", dbs.recordset.map((x) => x.name).join(", "));
+
+    section("Tables (rows)");
+    const t = await pool.request().query(`SELECT t.name, SUM(p.rows) AS n FROM sys.tables t
+      JOIN sys.partitions p ON p.object_id = t.object_id AND p.index_id IN (0, 1) GROUP BY t.name ORDER BY t.name`);
+    out(t.recordset.map((x) => `${x.name} (${x.n})`).join(", ") || "(none)");
+    const logTables = t.recordset.map((x) => x.name).filter((n) => /^devicelogs/i.test(n));
+
+    const describe = async (name) => {
+      const cols = await columnsOf(pool, name);
+      out(`${name}: ${cols.map((c) => `${c.name} ${c.type}`).join(", ") || "(not found)"}`);
+      return cols;
+    };
+    section("Columns");
+    const wanted = tablesToRead();
+    const current = wanted.at(-1);
+    const logCols = await describe(logTables.includes(current) ? current : (logTables.at(-1) ?? current));
+    for (const n of ["Employees", "Devices"]) await describe(n);
+
+    section("Punch tables this agent will read");
+    for (const name of wanted) {
+      if (!(await tableExists(pool, name))) { out(`${name}: not found`); continue; }
+      const c = await pool.request().query(`SELECT COUNT(*) AS n, MIN(${ident(logs.idColumn)}) AS minId, MAX(${ident(logs.idColumn)}) AS maxId,
+        MIN(${ident(logs.timeColumn)}) AS first, MAX(${ident(logs.timeColumn)}) AS latest FROM ${ident(name)}`);
+      const x = c.recordset[0];
+      out(`${name}: ${x.n} punches, ids ${x.minId}-${x.maxId}, ${x.first ? wallClock(x.first) : "-"} to ${x.latest ? wallClock(x.latest) : "-"}`);
+      if (logs.deviceColumn && logCols.some((col) => col.name.toLowerCase() === logs.deviceColumn.toLowerCase())) {
+        const d = await pool.request().query(`SELECT ${ident(logs.deviceColumn)} AS d, COUNT(*) AS n, MAX(${ident(logs.timeColumn)}) AS latest
+          FROM ${ident(name)} GROUP BY ${ident(logs.deviceColumn)} ORDER BY 1`);
+        for (const r of d.recordset) out(`  machine ${r.d}: ${r.n} punches, latest ${r.latest ? wallClock(r.latest) : "-"}`);
+      }
+      // Shape of the enrolment numbers (lengths, leading zeros) without listing them.
+      const u = await pool.request().query(`SELECT LEN(CAST(${ident(logs.userColumn)} AS NVARCHAR(50))) AS len,
+        SUM(CASE WHEN CAST(${ident(logs.userColumn)} AS NVARCHAR(50)) LIKE '0%' THEN 1 ELSE 0 END) AS zeros,
+        COUNT(DISTINCT ${ident(logs.userColumn)}) AS people FROM ${ident(name)} GROUP BY LEN(CAST(${ident(logs.userColumn)} AS NVARCHAR(50))) ORDER BY 1`);
+      out(`  enrolment numbers: ${u.recordset.map((r) => `${r.people} people with ${r.len}-character codes${r.zeros ? " (some start with 0)" : ""}`).join("; ") || "-"}`);
+    }
+
+    section("Machines");
+    if (await tableExists(pool, "Devices")) {
+      const cols = (await columnsOf(pool, "Devices")).map((c) => c.name).filter((c) => !SECRET.test(c));
+      const r = await pool.request().query(`SELECT ${cols.map(ident).join(", ")} FROM Devices`);
+      for (const row of r.recordset) {
+        out(Object.entries(row).filter(([, v]) => v !== null && v !== "").map(([k, v]) => `${k}=${v instanceof Date ? wallClock(v) : String(v).trim()}`).join(", "));
+      }
+    } else out("(no Devices table)");
+
+    section("Employees in eTimeTrack");
+    if (await tableExists(pool, "Employees")) {
+      const q = await directoryQuery(pool);
+      const r = await pool.request().query(`SELECT COUNT(*) AS n FROM (${q}) x`);
+      out(`${r.recordset[0].n} employees. Names would be read with: ${q}`);
+      const cols = new Set((await columnsOf(pool, "Employees")).map((c) => c.name.toLowerCase()));
+      if (cols.has("employeecode") && cols.has("employeecodeindevice")) {
+        const m = await pool.request().query("SELECT SUM(CASE WHEN EmployeeCode = EmployeeCodeInDevice THEN 1 ELSE 0 END) AS same, COUNT(*) AS n FROM Employees");
+        out(`EmployeeCode equals EmployeeCodeInDevice for ${m.recordset[0].same} of ${m.recordset[0].n}`);
+      }
+    } else out("(no Employees table)");
+
+    section("What the agent would send first");
+    const sample = [];
+    for (const name of wanted) {
+      if (!(await tableExists(pool, name))) continue;
+      const r = await pool.request().query(`SELECT TOP (3) ${ident(logs.idColumn)} AS id, ${ident(logs.timeColumn)} AS logTime
+        FROM ${ident(name)} ORDER BY ${ident(logs.idColumn)} DESC`);
+      for (const x of r.recordset) sample.push(`${name} id ${x.id} at ${x.logTime instanceof Date ? wallClock(x.logTime) : x.logTime}`);
+    }
+    out(sample.join("\n") || "(nothing)");
+  } catch (e) {
+    out(`Stopped early: ${e.message}`);
+  } finally {
+    await pool.close();
+  }
+  return finish();
+
+  function finish() {
+    fs.writeFileSync(path.join(DIR, "report.txt"), lines.join("\r\n") + "\r\n");
+    console.log(`\nSaved ${path.join(DIR, "report.txt")}. Open it, copy everything, and paste it to Claude.`);
   }
 }
 
@@ -177,7 +331,9 @@ async function check() {
   await pool.close();
 }
 
-if (args.has("--check")) {
+if (args.has("--report")) {
+  await report();
+} else if (args.has("--check")) {
   check().catch((e) => {
     console.error("Couldn't connect:", e.message);
     process.exit(1);

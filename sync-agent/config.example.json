@@ -20,7 +20,6 @@
     "monthsBack": 1
   },
   "directory": {
-    "enabled": true,
-    "query": "SELECT EmployeeCode AS code, EmployeeName AS name FROM Employees"
+    "enabled": true
   }
 }
