@@ -1,11 +1,10 @@
 {
-  "serverUrl": "https://YOUR-HRMS-ADDRESS",
-  "token": "bsa_PASTE_THE_TOKEN_FROM_SETTINGS",
+  "serverUrl": "https://blue-streak-hrms.vercel.app",
   "pollSeconds": 180,
   "startFrom": "2026-11-23",
   "sql": {
     "server": "localhost",
-    "instanceName": "SQLEXPRESS",
+    "port": 1433,
     "database": "etimetracklite1",
     "user": "hrms_reader",
     "password": "CHANGE_ME",

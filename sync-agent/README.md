@@ -28,9 +28,11 @@ SQL Server must allow SQL logins (Server properties > Security > *SQL Server and
 2. Copy this `sync-agent` folder to the PC, for example `C:\BlueStreakSync`.
 3. In that folder: `npm install`
 4. Copy `config.example.json` to `config.json` and fill in:
-   - `serverUrl`, `token` from step 1
+   - `serverUrl` from step 1 (the token goes in its own file, below)
    - `sql.server` / `sql.instanceName` / `sql.database` / `sql.user` / `sql.password`
    - `startFrom`: the first date to send (for example the start of the current salary cycle)
+   - Then `notepad token.txt` and paste the token from step 1. Only the `bsa_...` part is read, so
+     extra text or line breaks around it don't matter. (A `"token"` in config.json also works.)
 5. Test: `npm run check` lists the punch tables (eTimeTrack Lite keeps one per month, `DeviceLogs_12_2026`).
    Then `npm run report` writes `report.txt`: the database's tables and columns, the machine list and
    punch counts per machine. It holds no names, salaries or passwords. Paste it to Claude the first time,
