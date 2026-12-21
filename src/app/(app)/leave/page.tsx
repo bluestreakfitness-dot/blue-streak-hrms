@@ -99,6 +99,7 @@ export default async function LeavePage({ searchParams }: PageProps<"/leave">) {
                   <Pill tone={REQUEST_TONE[r.status]}>{REQUEST_STATUS_LABEL[r.status]}</Pill>
                 </div>
                 {r.reason && <p className="text-sm text-slate-500">{r.reason}</p>}
+                {r.recommend_note && <p className="text-sm text-slate-500">Manager: {r.recommend_note}</p>}
                 {r.decision_note && <p className="text-sm text-slate-500">Comment: {r.decision_note}</p>}
                 {(r.status === "pending" || r.status === "recommended") && (
                   <RequestActions action={decideRequest} table="leave" id={r.id} withNote={false} choices={[{ decision: "cancel", label: "Cancel request" }]} />
@@ -112,6 +113,7 @@ export default async function LeavePage({ searchParams }: PageProps<"/leave">) {
                   <Pill tone={REQUEST_TONE[r.status]}>{REQUEST_STATUS_LABEL[r.status]}</Pill>
                 </div>
                 <p className="text-sm text-slate-500">{r.reason}</p>
+                {r.recommend_note && <p className="text-sm text-slate-500">Manager: {r.recommend_note}</p>}
                 {r.decision_note && <p className="text-sm text-slate-500">Comment: {r.decision_note}</p>}
                 {(r.status === "pending" || r.status === "recommended") && (
                   <RequestActions action={decideRequest} table="correction" id={r.id} withNote={false} choices={[{ decision: "cancel", label: "Cancel request" }]} />
