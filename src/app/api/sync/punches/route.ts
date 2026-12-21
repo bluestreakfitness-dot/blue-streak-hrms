@@ -2,15 +2,17 @@ import { createHash } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { matchBranch } from "@/lib/import/deviceMatch";
 import { storeDirectory, storePunches } from "@/lib/import/store";
 import type { ParsedPunch } from "@/lib/import/types";
 
 // Receives punches from a Sync Agent (sync-agent/ in this repository).
 // Auth: "Authorization: Bearer <agent token>". Only a SHA-256 hash of the token is stored.
 // Body: { punches: [{ enrolmentNo, time: "2026-12-01T06:02:33" (IST wall clock), deviceRef? }],
-//         directory?: [{ enrolmentNo, name, department? }], devices?: [{ deviceRef, name?, serial? }],
+//         directory?: [{ enrolmentNo, name, department?, deviceRef? }], devices?: [{ deviceRef, name?, shortName?, serial? }],
 //         agentVersion?, error? }
-// New machines are filed under the agent's branch; an admin can move them on Settings > eSSL Sync Agents.
+// A new machine goes to the branch its eTimeTrack name clearly points to, otherwise to the agent's branch;
+// an admin can move it on Settings > eSSL Sync Agents.
 // An empty punches array is a heartbeat.
 
 const body = z.object({
@@ -23,10 +25,12 @@ const body = z.object({
     enrolmentNo: z.string().trim().min(1).max(32),
     name: z.string().max(120),
     department: z.string().max(120).optional(),
+    deviceRef: z.string().max(64).optional(),
   })).max(5000).optional(),
   devices: z.array(z.object({
     deviceRef: z.string().trim().min(1).max(64),
     name: z.string().max(120).optional(),
+    shortName: z.string().max(120).optional(),
     serial: z.string().max(64).optional(),
   })).max(500).optional(),
   agentVersion: z.string().max(32).optional(),
@@ -54,9 +58,16 @@ export async function POST(req: NextRequest) {
       [d.name?.trim(), d.serial?.trim() && `SN ${d.serial.trim()}`].filter(Boolean).join(" · ") || null;
     const { data: known } = await admin.from("devices").select("device_ref").eq("agent_id", agent.id);
     const have = new Set((known ?? []).map((d) => d.device_ref));
-    const fresh = parsed.devices.filter((d) => !have.has(d.deviceRef))
-      .map((d) => ({ agent_id: agent.id, device_ref: d.deviceRef, branch_id: agent.branch_id, name: label(d) }));
-    if (fresh.length) await admin.from("devices").insert(fresh);
+    const newOnes = parsed.devices.filter((d) => !have.has(d.deviceRef));
+    if (newOnes.length) {
+      const { data: branches } = await admin.from("branches").select("id, name, brand, code").eq("is_active", true);
+      await admin.from("devices").insert(newOnes.map((d) => ({
+        agent_id: agent.id,
+        device_ref: d.deviceRef,
+        branch_id: matchBranch([d.name, d.shortName], branches ?? []) ?? agent.branch_id,
+        name: label(d),
+      })));
+    }
     for (const d of parsed.devices.filter((x) => have.has(x.deviceRef) && label(x))) {
       await admin.from("devices").update({ name: label(d) }).eq("agent_id", agent.id).eq("device_ref", d.deviceRef);
     }
@@ -82,7 +93,16 @@ export async function POST(req: NextRequest) {
       });
     }
     if (parsed.directory?.length) {
-      await storeDirectory(admin, agent.branch_id, parsed.directory.map((d) => ({ ...d })));
+      // One eTimeTrack PC can hold several branches: file each name under the branch of the machine
+      // that person last punched on.
+      const byBranch = new Map<string, typeof parsed.directory>();
+      for (const d of parsed.directory) {
+        const b = (d.deviceRef && deviceBranch.get(d.deviceRef)) || agent.branch_id;
+        byBranch.set(b, [...(byBranch.get(b) ?? []), d]);
+      }
+      for (const [b, people] of byBranch) {
+        await storeDirectory(admin, b, people);
+      }
     }
   } catch (e) {
     await admin.from("sync_agents").update({ last_seen_at: new Date().toISOString(), last_error: String(e).slice(0, 500) }).eq("id", agent.id);

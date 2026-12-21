@@ -13,7 +13,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import sql from "mssql";
 
-const VERSION = "1.1.0";
+const VERSION = "1.2.0";
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 const CONFIG_PATH = path.join(DIR, "config.json");
 const STATE_PATH = path.join(DIR, "state.json");
@@ -149,14 +149,40 @@ async function readDevices(pool) {
   const pick = (...names) => cols.find((c) => names.includes(c.toLowerCase()));
   const id = pick("deviceid");
   if (!id) return [];
-  const name = pick("devicefname", "devicename", "devicesname");
+  const name = pick("devicefname", "devicename");
+  const short = pick("devicesname");
   const serial = pick("serialnumber", "deviceserialno", "serialno");
-  const r = await pool.request().query(`SELECT ${ident(id)} AS id${name ? `, ${ident(name)} AS name` : ""}${serial ? `, ${ident(serial)} AS serial` : ""} FROM Devices`);
+  const r = await pool.request().query(`SELECT ${ident(id)} AS id${name ? `, ${ident(name)} AS name` : ""}${short ? `, ${ident(short)} AS short` : ""}${serial ? `, ${ident(serial)} AS serial` : ""} FROM Devices`);
   return r.recordset.filter((d) => d.id !== null).map((d) => ({
     deviceRef: String(d.id).trim(),
     ...(d.name ? { name: String(d.name).trim().slice(0, 120) } : {}),
+    ...(d.short ? { shortName: String(d.short).trim().slice(0, 120) } : {}),
     ...(d.serial ? { serial: String(d.serial).trim().slice(0, 64) } : {}),
   }));
+}
+
+const normCode = (v) => {
+  const t = String(v).trim();
+  return /^\d+$/.test(t) ? String(Number(t)) : t;
+};
+
+/** The machine each person last punched on (this month and last), so the HRMS can file their
+ *  name under the right branch. People with no recent punches are left out. */
+async function lastMachines(pool) {
+  const out = new Map();
+  if (!logs.deviceColumn) return out;
+  for (const t of tablesToRead().reverse()) {
+    if (!(await tableExists(pool, t))) continue;
+    const r = await pool.request().query(`SELECT userId, deviceId FROM (
+        SELECT ${ident(logs.userColumn)} AS userId, ${ident(logs.deviceColumn)} AS deviceId,
+               ROW_NUMBER() OVER (PARTITION BY ${ident(logs.userColumn)} ORDER BY ${ident(logs.timeColumn)} DESC) AS rn
+        FROM ${ident(t)}) x WHERE rn = 1`);
+    for (const x of r.recordset) {
+      const k = normCode(x.userId ?? "");
+      if (k && x.deviceId !== null && !out.has(k)) out.set(k, String(x.deviceId));
+    }
+  }
+  return out;
 }
 
 async function syncDirectory(pool) {
@@ -171,9 +197,12 @@ async function syncDirectory(pool) {
   }
   try {
     const r = await pool.request().query(await directoryQuery(pool));
+    const machines = await lastMachines(pool);
     const directory = r.recordset
-      .filter((x) => x.code !== null && x.code !== undefined)
-      .map((x) => ({ enrolmentNo: String(x.code).trim(), name: String(x.name ?? "").trim() }));
+      .filter((x) => x.code !== null && x.code !== undefined && String(x.code).trim() !== "")
+      .map((x) => ({ enrolmentNo: String(x.code).trim(), name: String(x.name ?? "").trim().slice(0, 120),
+        deviceRef: machines.get(normCode(x.code)) }))
+      .filter((x) => x.deviceRef && x.name);
     await post({ punches: [], directory, devices });
     state.directoryAt = day;
     saveState();
@@ -229,7 +258,7 @@ async function report() {
       out("Databases on this server:", r.recordset.map((x) => x.name).join(", "));
       await p.close();
     } catch (e2) {
-      out(`Couldn't reach the server at all: ${e2.message}`);
+      out(`Couldn't list databases either: ${e2.message}`);
     }
     return finish();
   }
