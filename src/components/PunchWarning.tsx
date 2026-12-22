@@ -26,7 +26,7 @@ export function PunchWarning({ alerts, pcOfflineSince, failed }: PunchAlerts) {
         <ul className="mt-1 space-y-0.5">
           {alerts.map((a) => (
             <li key={a.branches[0].id}>
-              {alerts.length > 1 && <span className="font-semibold">{a.branches[0].name}: </span>}last punch {when(a.lastPunchAt)}
+              {alerts.length > 1 ? <><span className="font-semibold">{a.branches[0].name}:</span> last punch</> : "Last punch"} {when(a.lastPunchAt)}
             </li>
           ))}
         </ul>
