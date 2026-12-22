@@ -5,9 +5,11 @@ import { createClient } from "@/lib/supabase/server";
 import { cycleForDate, cycleLabel } from "@/lib/attendance/cycle";
 import { formatDate, hoursSince, minutesToTime, toIST, todayIST } from "@/lib/attendance/dates";
 import { employeeAttendance } from "@/lib/data";
+import { punchAlerts } from "@/lib/punchAlerts";
 import { isAdminRole } from "@/lib/roles";
 import { EmptyState, Pill, Stat, StatusChip } from "@/components/ui";
 import { Community } from "@/components/Community";
+import { PunchWarning } from "@/components/PunchWarning";
 
 export default async function HomePage({ searchParams }: PageProps<"/">) {
   const user = await getCurrentUser();
@@ -31,7 +33,7 @@ async function StaffHome({ user }: { user: CurrentUser }) {
   const supabase = await createClient();
   const today = todayIST();
   const cycle = cycleForDate(today);
-  const [emps, unknown, health, pending, leaveWaiting, fixWaiting] = await Promise.all([
+  const [emps, unknown, health, pending, leaveWaiting, fixWaiting, punches] = await Promise.all([
     supabase.from("employees").select("branch_id, status").neq("status", "exited"),
     supabase.from("unknown_punches").select("branch_id, punch_count"),
     supabase.from("branch_punch_health").select("branch_id, name, last_punch_at").order("name"),
@@ -42,7 +44,9 @@ async function StaffHome({ user }: { user: CurrentUser }) {
       .in("status", isAdminRole(user.role) ? ["pending", "recommended"] : ["pending"]),
     supabase.from("attendance_corrections").select("id", { count: "exact", head: true })
       .in("status", isAdminRole(user.role) ? ["pending", "recommended"] : ["pending"]),
+    isAdminRole(user.role) ? punchAlerts() : null,
   ]);
+  const silent = new Set(punches?.alerts.flatMap((a) => a.branches.map((b) => b.id)));
   const waitingRequests = user.role === "accounts" ? 0 : (leaveWaiting.count ?? 0) + (fixWaiting.count ?? 0);
   const active = emps.data ?? [];
   const byBranch = new Map<string, number>();
@@ -58,6 +62,8 @@ async function StaffHome({ user }: { user: CurrentUser }) {
         <h1 className="text-2xl font-extrabold tracking-tight">{user.name.split(" ")[0]} 👋</h1>
         <p className="mt-2 text-sm text-brand-100">{cycleLabel(cycle)} · paid {formatDate(cycle.payDate)}</p>
       </section>
+
+      {punches && <PunchWarning {...punches} />}
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
         <Stat label="Active people" value={active.length} hint={`${byBranch.size} ${byBranch.size === 1 ? "branch" : "branches"}`} />
@@ -93,7 +99,7 @@ async function StaffHome({ user }: { user: CurrentUser }) {
             {visibleBranches.map((b) => {
               const last = b.last_punch_at ? new Date(b.last_punch_at) : null;
               const hours = hoursSince(last);
-              const tone = hours < 2 ? "green" : hours < 24 ? "amber" : "red";
+              const tone = silent.has(b.branch_id) ? "red" : hours < 2 ? "green" : hours < 24 ? "amber" : "red";
               return (
                 <div key={b.branch_id} className="card">
                   <p className="font-bold">{b.name}</p>

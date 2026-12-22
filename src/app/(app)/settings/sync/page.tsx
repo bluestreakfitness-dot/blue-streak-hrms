@@ -3,6 +3,8 @@ import { requireAdmin } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { formatDate, hoursSince, minutesToTime, toIST } from "@/lib/attendance/dates";
 import { listBranches } from "@/lib/data";
+import { punchAlerts } from "@/lib/punchAlerts";
+import { PunchWarning } from "@/components/PunchWarning";
 import { PageHeader, Pill } from "@/components/ui";
 import { setDeviceBranch, toggleAgent } from "../actions";
 import { AgentForm } from "./AgentForm";
@@ -14,11 +16,12 @@ const when = (iso: string | null) => (iso ? `${formatDate(toIST(iso).date)} ${mi
 export default async function SyncPage() {
   await requireAdmin();
   const supabase = await createClient();
-  const [{ data: agents }, { data: devices }, branches, h] = await Promise.all([
+  const [{ data: agents }, { data: devices }, branches, h, punches] = await Promise.all([
     supabase.from("sync_agents").select("id, name, branch_id, is_active, last_seen_at, last_punch_at, last_error, created_at").order("created_at"),
     supabase.from("devices").select("id, agent_id, device_ref, branch_id, name").order("device_ref"),
     listBranches(),
     headers(),
+    punchAlerts(),
   ]);
   const host = h.get("x-forwarded-host") ?? h.get("host") ?? "your-app";
   const proto = h.get("x-forwarded-proto") ?? "https";
@@ -27,6 +30,7 @@ export default async function SyncPage() {
     <>
       <PageHeader title="eSSL Sync Agents" back={{ href: "/settings", label: "Settings" }}
         subtitle="A small program on the PC that runs eTimeTrack Lite. It reads new punches from its SQL Server database every few minutes and sends them here." />
+      <div className="mb-5 empty:hidden"><PunchWarning {...punches} /></div>
       <div className="grid gap-5 lg:grid-cols-[1fr_380px]">
         <ul className="space-y-3">
           {(agents ?? []).map((a) => {

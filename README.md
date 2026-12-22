@@ -16,6 +16,10 @@ Phase 1 (this code) covers:
   for a full day, 3 to 6 h is HD, under 3 h is A, 15/10-minute late/early grace, 2 free strikes per cycle
   then all strike minutes deducted, split shifts checked per half, missing punches held for review.
 - **Profile calendar** per salary cycle with < > arrows, day-by-day punches and an earned-so-far estimate.
+- **Silent machine warning** (`src/lib/attendance/silence.ts`, with tests): the Owner and HR see a red warning on
+  the home page when a branch sends no punches for 4 opening hours, or all branches for 3. Sundays and the
+  branch's holidays don't count, and the limit is raised for a branch whose normal gaps are longer. Opening
+  hours come from Settings > Branches (06:00 to 22:00 when blank).
 - Mobile-first, installable on phones (PWA).
 
 Phase 2 adds:
