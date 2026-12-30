@@ -13,16 +13,39 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import sql from "mssql";
 
-const VERSION = "1.3.0";
+const VERSION = "1.4.0";
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 const CONFIG_PATH = path.join(DIR, "config.json");
 const STATE_PATH = path.join(DIR, "state.json");
+const LOG_PATH = path.join(DIR, "sync-log.txt");
+const LOG_MAX_BYTES = 1024 * 1024;
 const BATCH = 2000;
 const args = new Set(process.argv.slice(2));
 const DRY = args.has("--dry-run");
 
+const p2 = (n) => String(n).padStart(2, "0");
+/** This PC's own clock, e.g. 2026-12-30 19:35:02. */
+function localStamp(d = new Date()) {
+  return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`;
+}
+
+/** Appends a line to sync-log.txt. At 1 MB it becomes sync-log.old.txt and a new file starts
+ *  (about two weeks of runs each). A failure to write never stops the sync. */
+function record(line) {
+  if (DRY) return;
+  try {
+    if (fs.existsSync(LOG_PATH) && fs.statSync(LOG_PATH).size > LOG_MAX_BYTES) {
+      fs.renameSync(LOG_PATH, path.join(DIR, "sync-log.old.txt"));
+    }
+    fs.appendFileSync(LOG_PATH, `${localStamp()}  ${line}\r\n`);
+  } catch {
+    // e.g. the file is open in a program that locks it
+  }
+}
+
 function log(...a) {
   console.log(new Date().toISOString(), ...a);
+  record(a.map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join(" "));
 }
 
 function loadJson(p, fallback) {
@@ -146,6 +169,18 @@ async function syncTable(pool, table) {
   return sent;
 }
 
+/** The newest punch eTimeTrack has saved (newest month table first), to tell a delay in eTimeTrack
+ *  apart from one in the agent. */
+async function newestInSource(pool) {
+  for (const t of tablesToRead().reverse()) {
+    if (!(await tableExists(pool, t))) continue;
+    const r = await pool.request().query(`SELECT MAX(${ident(logs.idColumn)}) AS id, MAX(${ident(logs.timeColumn)}) AS at FROM ${ident(t)}`);
+    const row = r.recordset[0];
+    if (row && row.at instanceof Date) return { table: t, id: Number(row.id), at: wallClock(row.at) };
+  }
+  return null;
+}
+
 async function columnsOf(pool, table) {
   const r = await pool.request().input("t", sql.NVarChar, table)
     .query("SELECT COLUMN_NAME AS name, DATA_TYPE AS type FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = @t ORDER BY ORDINAL_POSITION");
@@ -240,9 +275,21 @@ async function pass() {
     await syncDirectory(pool);
     let total = 0;
     for (const t of tablesToRead()) total += await syncTable(pool, t);
-    if (total === 0) await post({ punches: [] }); // heartbeat: shows the agent is alive
+    let newest = null;
+    try {
+      newest = await newestInSource(pool);
+    } catch (e) {
+      log(`Couldn't read the newest punch time (not required): ${e.message}`);
+    }
+    // Heartbeat: shows the agent is alive, and how far eTimeTrack itself has got.
+    await post({ punches: [], ...(newest ? { sourceLatest: newest.at } : {}) });
+    const seen = newest
+      ? `Newest punch in eTimeTrack: ${newest.at.replace("T", " ")} (${newest.table} id ${newest.id}); agent has sent up to id ${state.tables[newest.table] ?? 0}.`
+      : "No punch table found for this month or last.";
+    record(`OK     ${total ? `sent ${total} punches.` : "no new punches."} ${seen}`);
   } catch (e) {
-    log(`Error: ${e.message}`);
+    console.log(new Date().toISOString(), `Error: ${e.message}`);
+    record(`ERROR  ${e.message}`);
     try {
       await post({ punches: [], error: String(e.message).slice(0, 400) });
     } catch {

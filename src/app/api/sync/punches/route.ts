@@ -10,7 +10,8 @@ import type { ParsedPunch } from "@/lib/import/types";
 // Auth: "Authorization: Bearer <agent token>". Only a SHA-256 hash of the token is stored.
 // Body: { punches: [{ enrolmentNo, time: "2026-12-01T06:02:33" (IST wall clock), deviceRef? }],
 //         directory?: [{ enrolmentNo, name, department?, deviceRef? }], devices?: [{ deviceRef, name?, shortName?, serial? }],
-//         agentVersion?, error? }
+//         agentVersion?, error?, sourceLatest? (newest punch time in eTimeTrack) }
+// Every reported error is also kept in sync_agent_errors, because last_error is cleared by the next good run.
 // A new machine goes to the branch its eTimeTrack name clearly points to, otherwise to the agent's branch;
 // an admin can move it on Settings > eSSL Sync Agents.
 // An empty punches array is a heartbeat.
@@ -35,7 +36,21 @@ const body = z.object({
   })).max(500).optional(),
   agentVersion: z.string().max(32).optional(),
   error: z.string().max(500).optional(),
+  /** Newest punch time in eTimeTrack's own tables (IST wall clock), sent by agent 1.4 and later. */
+  sourceLatest: z.string().regex(/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2})?$/).optional(),
 });
+
+const istIso = (wall: string) => new Date(`${wall.replace(" ", "T").slice(0, 16)}:00+05:30`).toISOString();
+
+/** Keeps an error in the history. The same error repeating every few minutes is stored once an hour.
+ *  Ignored if the table isn't there yet (migration 20261230000001 not run). */
+async function keepError(admin: ReturnType<typeof createAdminClient>, agentId: string, message: string) {
+  const text = message.slice(0, 500);
+  const { data: last } = await admin.from("sync_agent_errors").select("at, message").eq("agent_id", agentId)
+    .order("at", { ascending: false }).limit(1).maybeSingle();
+  if (last && last.message === text && Date.now() - new Date(last.at).getTime() < 60 * 60 * 1000) return;
+  await admin.from("sync_agent_errors").insert({ agent_id: agentId, message: text });
+}
 
 export async function POST(req: NextRequest) {
   const token = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
@@ -50,6 +65,7 @@ export async function POST(req: NextRequest) {
   try {
     parsed = body.parse(await req.json());
   } catch (e) {
+    await keepError(admin, agent.id, `HRMS refused a batch: ${e instanceof z.ZodError ? e.issues.slice(0, 2).map((i) => `${i.path.join(".")} ${i.message}`).join("; ") : String(e)}`);
     return NextResponse.json({ error: "Bad request", detail: e instanceof z.ZodError ? e.issues.slice(0, 3) : String(e) }, { status: 400 });
   }
 
@@ -106,6 +122,7 @@ export async function POST(req: NextRequest) {
     }
   } catch (e) {
     await admin.from("sync_agents").update({ last_seen_at: new Date().toISOString(), last_error: String(e).slice(0, 500) }).eq("id", agent.id);
+    await keepError(admin, agent.id, `HRMS couldn't save punches: ${String(e)}`);
     return NextResponse.json({ error: "Couldn't save punches" }, { status: 500 });
   }
 
@@ -117,6 +134,9 @@ export async function POST(req: NextRequest) {
     last_error: parsed.error ?? null,
     ...(latest ? { last_punch_at: new Date(latest).toISOString() } : {}),
   }).eq("id", agent.id);
+  if (parsed.error) await keepError(admin, agent.id, parsed.error);
+  // Separate, so an HRMS without the new column still records the check-in above.
+  if (parsed.sourceLatest) await admin.from("sync_agents").update({ source_latest_at: istIso(parsed.sourceLatest) }).eq("id", agent.id);
 
   return NextResponse.json({ received: punches.length, inserted, duplicates: punches.length - inserted });
 }

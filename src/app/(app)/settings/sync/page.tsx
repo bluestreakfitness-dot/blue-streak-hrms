@@ -13,16 +13,23 @@ export const metadata = { title: "eSSL Sync Agents" };
 
 const when = (iso: string | null) => (iso ? `${formatDate(toIST(iso).date)} ${minutesToTime(toIST(iso).minute)}` : "never");
 
+const daysAgo = (n: number) => new Date(Date.now() - n * 24 * 3600 * 1000).toISOString();
+
 export default async function SyncPage() {
   await requireAdmin();
   const supabase = await createClient();
-  const [{ data: agents }, { data: devices }, branches, h, punches] = await Promise.all([
+  const [{ data: agents }, { data: devices }, branches, h, punches, { data: latestSource }, { data: errors }] = await Promise.all([
     supabase.from("sync_agents").select("id, name, branch_id, is_active, last_seen_at, last_punch_at, last_error, created_at").order("created_at"),
     supabase.from("devices").select("id, agent_id, device_ref, branch_id, name").order("device_ref"),
     listBranches(),
     headers(),
     punchAlerts(),
+    // Both need migration 20261230000001; until it runs they come back empty and the page works as before.
+    supabase.from("sync_agents").select("id, source_latest_at"),
+    supabase.from("sync_agent_errors").select("id, agent_id, at, message")
+      .gte("at", daysAgo(14)).order("at", { ascending: false }).limit(200),
   ]);
+  const sourceLatest = new Map((latestSource ?? []).map((x) => [x.id as string, x.source_latest_at as string | null]));
   const host = h.get("x-forwarded-host") ?? h.get("host") ?? "your-app";
   const proto = h.get("x-forwarded-proto") ?? "https";
   const branchName = new Map(branches.map((b) => [b.id, b.name]));
@@ -41,6 +48,9 @@ export default async function SyncPage() {
                   <div>
                     <p className="font-bold">{a.name} <span className="font-normal text-slate-500">· {branchName.get(a.branch_id)}</span></p>
                     <p className="text-sm text-slate-500">Last check-in {when(a.last_seen_at)} · last punch {when(a.last_punch_at)}</p>
+                    {sourceLatest.get(a.id) && (
+                      <p className="text-sm text-slate-500">Newest punch in eTimeTrack {when(sourceLatest.get(a.id)!)}</p>
+                    )}
                     {a.last_error && <p className="mt-1 text-xs text-rose-600">{a.last_error}</p>}
                   </div>
                   <div className="flex flex-col items-end gap-2">
@@ -52,6 +62,7 @@ export default async function SyncPage() {
                     </form>
                   </div>
                 </div>
+                <ErrorHistory errors={(errors ?? []).filter((e) => e.agent_id === a.id)} />
                 {(devices ?? []).some((d) => d.agent_id === a.id) && (
                   <div className="mt-3 border-t border-slate-100 pt-3">
                     <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">Machines on this PC</p>
@@ -88,5 +99,25 @@ export default async function SyncPage() {
         </section>
       </div>
     </>
+  );
+}
+
+/** Errors of the past two weeks, kept even after the agent recovers, newest first. */
+function ErrorHistory({ errors }: { errors: { id: number; at: string; message: string }[] }) {
+  return (
+    <details className="mt-3 border-t border-slate-100 pt-3 text-sm">
+      <summary className="cursor-pointer text-xs font-semibold uppercase tracking-wide text-slate-400">
+        Errors in the last 14 days ({errors.length})
+      </summary>
+      {errors.length === 0 ? (
+        <p className="mt-2 text-slate-500">None.</p>
+      ) : (
+        <ul className="mt-2 space-y-1">
+          {errors.slice(0, 50).map((e) => (
+            <li key={e.id}><span className="text-slate-500">{when(e.at)}</span> · <span className="text-rose-600">{e.message}</span></li>
+          ))}
+        </ul>
+      )}
+    </details>
   );
 }
