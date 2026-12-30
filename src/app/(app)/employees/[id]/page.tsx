@@ -13,6 +13,7 @@ import { Field, PageHeader, Pill, StatusChip, STATUS_STYLE } from "@/components/
 import { addClass, addEsslId, markExit, removeClass, removeEsslId, requestSalary, setLoginPassword } from "../actions";
 import { applyLeave, decideRequest, requestCorrection } from "../../leave/actions";
 import { CorrectionFields } from "../../leave/CorrectionFields";
+import { DutyNotes } from "@/components/DutyNote";
 import { RequestActions } from "@/components/RequestActions";
 import { LEAVE_NAMES, LEAVE_PER_MONTH, leaveBalances } from "@/lib/leave/rules";
 import { bookedLeave, type CorrectionRow } from "@/lib/requests";
@@ -42,7 +43,7 @@ export default async function EmployeePage({ params, searchParams }: PageProps<"
   const cycleKey = (c: { year: number; month: number }) => `${c.year}-${String(c.month).padStart(2, "0")}`;
 
   const seesLeave = isSelf || user.role !== "employee";
-  const [{ days, summary, shift, classes }, essl, salaries, priv, branches, booked, fixes] = await Promise.all([
+  const [{ days, summary, shift, classes, duty }, essl, salaries, priv, branches, booked, fixes] = await Promise.all([
     employeeAttendance(emp, cycle.start, cycle.end),
     supabase.from("employee_essl_ids").select("id, enrolment_no, branch_id, branches(name)").eq("employee_id", id),
     pay ? supabase.from("salary_versions").select("*").eq("employee_id", id).order("effective_from", { ascending: false }) : Promise.resolve({ data: [] }),
@@ -171,14 +172,18 @@ export default async function EmployeePage({ params, searchParams }: PageProps<"
               <li key={d.date} id={`d-${d.date}`} className="scroll-mt-24 py-2 text-sm target:bg-brand-50">
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <p className="font-semibold">{formatDate(d.date)}{d.corrected && <span className="ml-1 text-xs font-semibold text-brand-600">· fixed by HR</span>}{d.extraDay > 0 && <span className="ml-1 text-xs font-semibold text-emerald-700">· +{d.extraDay} day pay</span>}</p>
-                    <p className="text-xs text-slate-500">{d.reason}{d.insideMin > 0 && !d.reason.includes("inside") && ` · ${fmtDur(d.insideMin)} inside ${d.classes ? "classes" : "shift"}`}</p>
+                    <p className="font-semibold">{formatDate(d.date)}{d.corrected && d.correctedBy !== "duty" && <span className="ml-1 text-xs font-semibold text-brand-600">· fixed by HR</span>}{d.extraDay > 0 && <span className="ml-1 text-xs font-semibold text-emerald-700">· +{d.extraDay} day pay</span>}</p>
+                    <p className="text-xs text-slate-500">{d.reason}{d.insideMin > 0 && d.correctedBy !== "duty" && !d.reason.includes("inside") && ` · ${fmtDur(d.insideMin)} inside ${d.classes ? "classes" : "shift"}`}</p>
                   </div>
                   <div className="flex items-center gap-2 text-right text-xs text-slate-600">
                     <span>{d.punchTimes.map(minutesToTime).join(" · ") || "—"}</span>
                     {d.pending ? <span className="font-semibold text-slate-400">Today</span> : <StatusChip status={d.status} />}
                   </div>
                 </div>
+                <DutyNotes rows={duty.filter((r) => r.work_date === d.date)} />
+                {!isSelf && (user.role === "owner" || user.role === "branch_manager") && duty.some((r) => r.work_date === d.date && r.decided_at) && (
+                  <Link href={`/requests?view=attended&cycle=${cycleKey(cycle)}`} className="mt-1 inline-block text-xs font-semibold text-brand-600">Change the decision →</Link>
+                )}
                 {admin && !isSelf && fixable(d.status) && (
                   <details className="mt-1" open={focusDay === d.date}>
                     <summary className="cursor-pointer text-xs font-semibold text-brand-600">Fix this day</summary>

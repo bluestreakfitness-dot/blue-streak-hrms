@@ -33,7 +33,7 @@ async function StaffHome({ user }: { user: CurrentUser }) {
   const supabase = await createClient();
   const today = todayIST();
   const cycle = cycleForDate(today);
-  const [emps, unknown, health, pending, leaveWaiting, fixWaiting, punches] = await Promise.all([
+  const [emps, unknown, health, pending, leaveWaiting, fixWaiting, dutyWaiting, punches] = await Promise.all([
     supabase.from("employees").select("branch_id, status").neq("status", "exited"),
     supabase.from("unknown_punches").select("branch_id, punch_count"),
     supabase.from("branch_punch_health").select("branch_id, name, last_punch_at").order("name"),
@@ -44,10 +44,12 @@ async function StaffHome({ user }: { user: CurrentUser }) {
       .in("status", isAdminRole(user.role) ? ["pending", "recommended"] : ["pending"]),
     supabase.from("attendance_corrections").select("id", { count: "exact", head: true })
       .in("status", isAdminRole(user.role) ? ["pending", "recommended"] : ["pending"]),
+    supabase.from("duty_requests").select("id", { count: "exact", head: true })
+      .in("status", isAdminRole(user.role) ? ["pending", "referred"] : ["referred"]),
     isAdminRole(user.role) ? punchAlerts() : null,
   ]);
   const silent = new Set(punches?.alerts.flatMap((a) => a.branches.map((b) => b.id)));
-  const waitingRequests = user.role === "accounts" ? 0 : (leaveWaiting.count ?? 0) + (fixWaiting.count ?? 0);
+  const waitingRequests = user.role === "accounts" ? 0 : (leaveWaiting.count ?? 0) + (fixWaiting.count ?? 0) + (dutyWaiting.count ?? 0);
   const active = emps.data ?? [];
   const byBranch = new Map<string, number>();
   for (const e of active) byBranch.set(e.branch_id, (byBranch.get(e.branch_id) ?? 0) + 1);
@@ -79,7 +81,7 @@ async function StaffHome({ user }: { user: CurrentUser }) {
         {user.role !== "accounts" && (
           <Link href="/requests" className="contents">
             <Stat label="Requests" value={waitingRequests} accent={waitingRequests ? "text-amber-600" : undefined}
-              hint={waitingRequests ? "Leave and fixes waiting" : "All caught up"} />
+              hint={waitingRequests ? "Waiting for an answer" : "All caught up"} />
           </Link>
         )}
         <Stat label="Today" value={formatDate(today).replace(/ \d{4}$/, "")} hint="IST" />

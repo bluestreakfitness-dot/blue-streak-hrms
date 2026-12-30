@@ -3,6 +3,7 @@ import { createClient } from "./supabase/server";
 import { computeDays, summarise, type ComputedDay, type CycleSummary, type DayOverride, type ScheduledClass } from "./attendance/compute";
 import { addDays, daysBetweenInclusive, fromIST, todayIST, type ISODate } from "./attendance/dates";
 import type { LeaveType } from "./leave/rules";
+import { dutyOverride, latestDecisions, type DutyRow } from "./duty/rules";
 import type { ShiftTemplate } from "./attendance/engine";
 
 export type Branch = { id: string; code: string; name: string; brand: string; state: string; kind: string; is_active: boolean };
@@ -85,32 +86,64 @@ export async function fetchAll<T>(page: (from: number, to: number) => PromiseLik
   }
 }
 
+/**
+ * Shift-change and official-duty requests for employees over a date range, oldest first.
+ * Until its migration has been run the table doesn't exist; that reads as "no requests", so
+ * attendance and payroll keep working.
+ */
+export async function dutyRequests(employeeIds: string[], from: ISODate, to: ISODate): Promise<DutyRow[]> {
+  if (employeeIds.length === 0) return [];
+  const supabase = await createClient();
+  try {
+    return await fetchAll<DutyRow>((a, b) =>
+      supabase.from("duty_requests").select("*").in("employee_id", employeeIds)
+        .gte("work_date", from).lte("work_date", to).order("created_at").order("id").range(a, b));
+  } catch (e) {
+    if (/duty_requests/.test((e as Error).message) && /schema cache|does not exist/.test((e as Error).message)) return [];
+    throw e;
+  }
+}
+
 /** Approved leave and HR status corrections for employees over a date range, by employee then date. */
 export async function dayAdjustments(employeeIds: string[], from: ISODate, to: ISODate) {
   const leaves = new Map<string, Map<ISODate, LeaveType>>();
   const overrides = new Map<string, Map<ISODate, DayOverride>>();
-  if (employeeIds.length === 0) return { leaves, overrides };
+  const duty = new Map<string, DutyRow[]>();
+  if (employeeIds.length === 0) return { leaves, overrides, duty };
   const supabase = await createClient();
-  const [lv, co] = await Promise.all([
+  const [lv, co, du] = await Promise.all([
     fetchAll<{ employee_id: string; leave_type: LeaveType; from_date: string; to_date: string }>((a, b) =>
       supabase.from("leave_requests").select("employee_id, leave_type, from_date, to_date").in("employee_id", employeeIds)
         .eq("status", "approved").lte("from_date", to).gte("to_date", from).order("id").range(a, b)),
-    fetchAll<{ employee_id: string; work_date: string; set_status: DayOverride["status"]; reason: string }>((a, b) =>
-      supabase.from("attendance_corrections").select("employee_id, work_date, set_status, reason").in("employee_id", employeeIds)
+    fetchAll<{ employee_id: string; work_date: string; set_status: DayOverride["status"]; reason: string; decided_at: string | null }>((a, b) =>
+      supabase.from("attendance_corrections").select("employee_id, work_date, set_status, reason, decided_at").in("employee_id", employeeIds)
         .eq("status", "approved").eq("kind", "status").gte("work_date", from).lte("work_date", to)
         .order("decided_at").range(a, b)),
+    dutyRequests(employeeIds, from, to),
   ]);
   for (const l of lv) {
     const m = leaves.get(l.employee_id) ?? new Map<ISODate, LeaveType>();
     for (const d of daysBetweenInclusive(l.from_date < from ? from : l.from_date, l.to_date > to ? to : l.to_date)) m.set(d, l.leave_type);
     leaves.set(l.employee_id, m);
   }
+  const fixedAt = new Map<string, number>();
   for (const c of co) {
     const m = overrides.get(c.employee_id) ?? new Map<ISODate, DayOverride>();
     m.set(c.work_date, { status: c.set_status, reason: c.reason }); // later decisions win
     overrides.set(c.employee_id, m);
+    fixedAt.set(`${c.employee_id}|${c.work_date}`, Date.parse(c.decided_at ?? "") || 0);
   }
-  return { leaves, overrides };
+  for (const r of du) duty.set(r.employee_id, [...(duty.get(r.employee_id) ?? []), r]);
+  for (const [emp, rows] of duty) {
+    const m = overrides.get(emp) ?? new Map<ISODate, DayOverride>();
+    for (const [date, r] of latestDecisions(rows)) {
+      const o = dutyOverride(r);
+      // Between an HR fix and a manager's decision on the same day, the later one wins.
+      if (o && Date.parse(r.decided_at!) > (fixedAt.get(`${emp}|${date}`) ?? 0)) m.set(date, o);
+    }
+    overrides.set(emp, m);
+  }
+  return { leaves, overrides, duty };
 }
 
 /**
@@ -118,7 +151,7 @@ export async function dayAdjustments(employeeIds: string[], from: ISODate, to: I
  * HR corrections applied. Reads punches in pages, so it works past Supabase's 1000-row limit.
  */
 export async function attendanceForEmployees(emps: EmployeeForAttendance[], from: ISODate, to: ISODate, today = todayIST()) {
-  const out = new Map<string, { days: ComputedDay[]; summary: CycleSummary; shift: Shift | null; classes: ScheduledClass[] | null }>();
+  const out = new Map<string, { days: ComputedDay[]; summary: CycleSummary; shift: Shift | null; classes: ScheduledClass[] | null; duty: DutyRow[] }>();
   if (emps.length === 0) return out;
   const supabase = await createClient();
   const ids = emps.map((e) => e.id);
@@ -165,7 +198,7 @@ export async function attendanceForEmployees(emps: EmployeeForAttendance[], from
       overrides: adj.overrides.get(emp.id),
       probationEnd: emp.probation_end_date ?? null,
     });
-    out.set(emp.id, { days, summary: summarise(days), shift, classes: myClasses });
+    out.set(emp.id, { days, summary: summarise(days), shift, classes: myClasses, duty: adj.duty.get(emp.id) ?? [] });
   }
   return out;
 }

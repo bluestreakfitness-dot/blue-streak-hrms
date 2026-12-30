@@ -4,12 +4,12 @@ import { useActionState } from "react";
 import { useFormStatus } from "react-dom";
 import { FormMessage, type ActionState } from "./form";
 
-type Choice = { decision: "recommend" | "approve" | "reject" | "cancel"; label: string; tone?: "primary" | "secondary" | "danger" };
+type Choice = { decision: "recommend" | "refer" | "approve" | "reject" | "cancel"; label: string; tone?: "primary" | "secondary" | "danger" };
 
-/** Buttons that move a leave or correction request along. Shows the result under them. */
+/** Buttons that move a request along. Shows the result under them. */
 export function RequestActions({ action, table, id, choices, withNote = true, notePlaceholder = "Comment (optional)" }: {
   action: (prev: ActionState, form: FormData) => Promise<ActionState>;
-  table: "leave" | "correction";
+  table: "leave" | "correction" | "duty";
   id: string;
   choices: Choice[];
   withNote?: boolean;
