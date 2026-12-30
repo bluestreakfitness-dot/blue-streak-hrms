@@ -103,6 +103,8 @@ export async function branchPayroll(branchId: string, cycle: SalaryCycle, onlyEm
       classes: a.classes,
       adjustments: adj,
     });
+    const open = a.duty.filter((d) => d.status === "pending" || d.status === "referred").length;
+    if (open) result.warnings.push(`${open} shift-change or official-duty request${open === 1 ? "" : "s"} not decided yet`);
     if (cycle.end >= todayIST()) result.warnings.unshift("The cycle hasn't closed yet, so this is pay so far");
     const p = privBy.get(e.id);
     return {

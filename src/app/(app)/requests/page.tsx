@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { requireRole } from "@/lib/auth";
+import { requireRole, type CurrentUser } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { cycleByName, cycleForDate, cycleLabel, shiftCycle } from "@/lib/attendance/cycle";
 import { formatDate, minutesToTime, todayIST, toIST } from "@/lib/attendance/dates";
@@ -10,6 +10,7 @@ import { isAdminRole } from "@/lib/roles";
 import { RequestActions } from "@/components/RequestActions";
 import { EmptyState, PageHeader, Pill, StatusChip } from "@/components/ui";
 import { decideRequest } from "../leave/actions";
+import { DutyAttended, DutyWaiting, type DutyWithEmp } from "./duty";
 
 export const metadata = { title: "Requests" };
 
@@ -47,10 +48,13 @@ export default async function RequestsPage({ searchParams }: PageProps<"/request
   const admin = isAdminRole(user.role);
   const supabase = await createClient();
   const waitingFor = admin ? ["pending", "recommended"] : ["pending"];
-  const [{ data: leaves }, { data: fixes }] = await Promise.all([
+  const [{ data: leaves }, { data: fixes }, { data: duty }] = await Promise.all([
     supabase.from("leave_requests").select(`*, ${EMP_COLS}`).in("status", waitingFor).order("from_date"),
     supabase.from("attendance_corrections").select(`*, ${EMP_COLS}`).in("status", waitingFor).order("work_date"),
+    // Before its migration is run this returns nothing, and the section is simply empty.
+    supabase.from("duty_requests").select(`*, ${EMP_COLS}`).in("status", admin ? ["pending", "referred"] : ["referred"]).order("work_date"),
   ]);
+  const dutyRows = ((duty ?? []) as DutyWithEmp[]).filter((r) => r.employee_id !== user.employeeId || user.role === "owner");
   // Branch managers can't act on their own requests.
   const leaveRows = ((leaves ?? []) as (LeaveRequestRow & { employees: Emp })[]).filter((r) => r.employee_id !== user.employeeId || user.role === "owner");
   const fixRows = ((fixes ?? []) as (CorrectionRow & { employees: Emp })[]).filter((r) => r.employee_id !== user.employeeId || user.role === "owner");
@@ -93,9 +97,9 @@ export default async function RequestsPage({ searchParams }: PageProps<"/request
   return (
     <div className="space-y-6">
       <PageHeader title="Requests" subtitle={admin
-        ? "Leave and attendance fixes. Branch managers recommend; you give the final approval."
-        : "Leave and attendance fixes from your branch. Recommend them, and HR gives the final approval."} />
-      <Tabs view="waiting" waiting={leaveRows.length + fixRows.length} />
+        ? "Leave and attendance fixes: branch managers recommend, you approve. Shift changes and official duty: you refer, the branch manager decides."
+        : "Leave and attendance fixes: you recommend, HR approves. Shift changes and official duty: HR refers them to you, and you decide."} />
+      <Tabs view="waiting" waiting={leaveRows.length + fixRows.length + dutyRows.length} />
 
       <section>
         <h2 className="mb-3 text-lg font-bold">Leave <span className="text-slate-400">{leaveRows.length}</span></h2>
@@ -141,6 +145,8 @@ export default async function RequestsPage({ searchParams }: PageProps<"/request
         )}
       </section>
 
+      <DutyWaiting rows={dutyRows} user={user} />
+
       {admin && <Exceptions branchParam={typeof sp.branch === "string" ? sp.branch : undefined} user={user} />}
     </div>
   );
@@ -153,7 +159,7 @@ function when(ts: string | null) {
 }
 
 /** Requests that were approved, rejected or cancelled, for one salary cycle (by the day asked for). */
-async function Attended({ user, branchParam, cycleParam }: { user: { role: string; branchIds: string[] }; branchParam?: string; cycleParam?: string }) {
+async function Attended({ user, branchParam, cycleParam }: { user: CurrentUser; branchParam?: string; cycleParam?: string }) {
   const supabase = await createClient();
   const branches = (await listBranches()).filter((b) => user.role === "owner" || user.branchIds.length === 0 || user.branchIds.includes(b.id));
   const branchId = branches.some((b) => b.id === branchParam) ? branchParam : undefined;
@@ -166,15 +172,20 @@ async function Attended({ user, branchParam, cycleParam }: { user: { role: strin
     .lte("from_date", cycle.end).gte("to_date", cycle.start).order("from_date", { ascending: false });
   let fixQ = supabase.from("attendance_corrections").select(`*, ${EMP_COLS}`).in("status", done)
     .gte("work_date", cycle.start).lte("work_date", cycle.end).order("work_date", { ascending: false });
+  let dutyQ = supabase.from("duty_requests").select(`*, ${EMP_COLS}`).in("status", done)
+    .gte("work_date", cycle.start).lte("work_date", cycle.end).order("work_date", { ascending: false }).order("created_at", { ascending: false });
   if (branchId) {
+    dutyQ = dutyQ.eq("employees.branch_id", branchId);
     leaveQ = leaveQ.eq("employees.branch_id", branchId);
     fixQ = fixQ.eq("employees.branch_id", branchId);
   }
-  const [{ data: leaves }, { data: fixes }] = await Promise.all([leaveQ, fixQ]);
+  const [{ data: leaves }, { data: fixes }, { data: duty }] = await Promise.all([leaveQ, fixQ, dutyQ]);
+  const dutyRows = (duty ?? []) as DutyWithEmp[];
   const leaveRows = (leaves ?? []) as (LeaveRequestRow & { employees: Emp })[];
   const fixRows = (fixes ?? []) as (CorrectionRow & { employees: Emp })[];
 
-  const ids = [...new Set([...leaveRows, ...fixRows].flatMap((r) => [r.recommended_by, r.decided_by]).filter((x): x is string => !!x))];
+  const ids = [...new Set([...[...leaveRows, ...fixRows].flatMap((r) => [r.recommended_by, r.decided_by]),
+    ...dutyRows.flatMap((r) => [r.referred_by, r.decided_by])].filter((x): x is string => !!x))];
   const names = new Map<string, string>();
   if (ids.length) {
     const { data } = await supabase.rpc("request_people", { ids });
@@ -204,7 +215,7 @@ async function Attended({ user, branchParam, cycleParam }: { user: { role: strin
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Requests" subtitle="Leave and attendance fixes that have been approved, rejected or cancelled." />
+      <PageHeader title="Requests" subtitle="Requests that have been approved, rejected or cancelled." />
       <Tabs view="attended" waiting={null} />
 
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -266,6 +277,8 @@ async function Attended({ user, branchParam, cycleParam }: { user: { role: strin
           </ul>
         )}
       </section>
+
+      <DutyAttended rows={dutyRows} user={user} name={name} when={when} />
     </div>
   );
 }

@@ -33,6 +33,12 @@ Phase 2 adds:
 - **Two-step approval** (`/requests`): the branch manager recommends, then HR or the Owner approves.
   The database enforces who can do each step. The same page lists missing punches and unconfirmed
   Sunday/holiday work for the open cycle, so they're cleared before payroll.
+- **Shift changes and official duty** (`/leave` to ask, `/requests` to decide, rules in `src/lib/duty/rules.ts` with
+  tests): the employee says the branch manager changed their timings, or that they were on official duty outside.
+  HR refers it to the branch manager, who approves or rejects, marks the day (Present, Half day, Late, Left early,
+  Absent) and adds remarks that show on that date. Late and Left early take minutes and count as strikes. A rejected
+  request can be asked again, and the manager can change a decision until payroll for the cycle is locked. With no
+  manager login HR decides; the Owner always can. Between this and an HR fix on the same day, the later one wins.
 - **Payroll** (`/payroll`, rules in `src/lib/payroll/compute.ts` with tests): per branch and cycle. Per-day =
   monthly salary / working days; paid days x per-day (each day at the salary in force that day), extra days for
   confirmed Sunday/holiday work, strike deductions, bonus, and additions/deductions (advance, fine, incentive…).

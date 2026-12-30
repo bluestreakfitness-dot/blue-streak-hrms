@@ -7,6 +7,7 @@ import { dayAdjustments, instructorClasses, istRange, listBranches, pickBranch }
 import { adjustDay } from "@/lib/attendance/compute";
 import { isPaidLeaveDay } from "@/lib/leave/rules";
 import { isAdminRole } from "@/lib/roles";
+import { DutyNotes } from "@/components/DutyNote";
 import { EmptyState, PageHeader, StatusChip } from "@/components/ui";
 
 export const metadata = { title: "Attendance" };
@@ -60,7 +61,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/atten
       const leave = adj.leaves.get(e.id)?.get(date);
       const r = adjustDay(raw, adj.overrides.get(e.id)?.get(date),
         leave ? { type: leave, paid: isPaidLeaveDay(date, e.probation_end_date) } : undefined);
-      const pending = date === today && (r.status === "A" || r.status === "MP");
+      const pending = date === today && !r.corrected && (r.status === "A" || r.status === "MP");
       return { e, ps, r, pending };
     });
   const counts = new Map<DayStatus, number>();
@@ -108,7 +109,8 @@ export default async function AttendancePage({ searchParams }: PageProps<"/atten
               {rows.map(({ e, ps, r, pending }) => (
                 <tr key={e.id}>
                   <td><Link href={`/employees/${e.id}`} className="font-semibold">{e.full_name}</Link>
-                    <span className="block text-xs text-slate-500">{e.employee_code}</span></td>
+                    <span className="block text-xs text-slate-500">{e.employee_code}</span>
+                    <DutyNotes rows={adj.duty.get(e.id) ?? []} /></td>
                   <td className="text-slate-600">{ps.map(minutesToTime).join(" · ") || "—"}</td>
                   <td>{pending ? <span className="text-xs font-semibold text-slate-400">In progress</span> : <StatusChip status={r.status} />}</td>
                   <td className="hidden text-xs text-slate-500 sm:table-cell">{r.reason}</td>

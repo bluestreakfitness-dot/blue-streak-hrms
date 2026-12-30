@@ -5,7 +5,7 @@ import { evaluateClassDay, evaluateDay, paidValue, strikeLedger, type ClassResul
 /**
  * pending = today, and the day isn't over yet, so an absence or a missing Out punch isn't final.
  * extraDay = confirmed extra pay (1 or 0.5) for working on a weekly off or holiday.
- * corrected = HR set this day's status; leave = approved leave on this day.
+ * corrected = HR or the branch manager set this day's status (correctedBy says which); leave = approved leave on this day.
  */
 export type ComputedDay = DayResult & {
   punchTimes: number[];
@@ -15,11 +15,15 @@ export type ComputedDay = DayResult & {
   classPay?: number;
   extraDay: number;
   corrected?: boolean;
+  correctedBy?: "hr" | "duty";
   leave?: LeaveType;
 };
 
-/** An approved HR status for a day (P, HD or A). */
-export type DayOverride = { status: "P" | "HD" | "A"; reason: string };
+/**
+ * A status set by hand for a day. HR fixes set P, HD or A; the decision on a shift-change or
+ * official-duty request (by: "duty") can also set PL or LE, with the minutes, which count as a strike.
+ */
+export type DayOverride = { status: "P" | "HD" | "A" | "PL" | "LE"; reason: string; minutes?: number; by?: "hr" | "duty" };
 
 /** A per-class instructor's class, with the weekdays it runs on (0 = Sunday). */
 export type ScheduledClass = ClassSlot & { days: number[] };
@@ -43,17 +47,18 @@ export type ComputeInput = {
   overrides?: Map<ISODate, DayOverride>;
 };
 
-const OFF_CREDIT = { P: 1, HD: 0.5, A: 0 } as const;
+const OFF_CREDIT = { P: 1, PL: 1, LE: 1, HD: 0.5, A: 0 } as const;
 
 /**
  * Applies, in order of precedence: HR correction, then approved leave, then the engine's result
  * (which already handles holidays and weekly offs). On a weekly off or holiday an HR correction
  * confirms the work (P = an extra day's pay, HD = half) instead of replacing the off day.
  */
-export function adjustDay<T extends DayResult>(res: T, override?: DayOverride, leave?: { type: LeaveType; paid: boolean }): T & { extraDay: number; corrected?: boolean; leave?: LeaveType } {
+export function adjustDay<T extends DayResult>(res: T, override?: DayOverride, leave?: { type: LeaveType; paid: boolean }): T & { extraDay: number; corrected?: boolean; correctedBy?: "hr" | "duty"; leave?: LeaveType } {
   const off = res.status === "WO" || res.status === "PH";
   const noStrikes = { lateStrikes: [], earlyStrikes: [] };
   if (override) {
+    const correctedBy = override.by ?? "hr";
     if (off) {
       const extraDay = OFF_CREDIT[override.status];
       return {
@@ -61,12 +66,26 @@ export function adjustDay<T extends DayResult>(res: T, override?: DayOverride, l
         extraDay,
         workedOnOff: false,
         corrected: true,
+        correctedBy,
         reason: extraDay
           ? `Worked on ${res.status === "PH" ? "a holiday" : "a weekly off"}, confirmed: +${extraDay === 1 ? "1 day's" : "half a day's"} pay. ${override.reason}`
           : `${res.status === "PH" ? "Holiday" : "Weekly off"}, no extra pay. ${override.reason}`,
       };
     }
-    return { ...res, ...noStrikes, status: override.status, extraDay: 0, corrected: true, reason: `Set by HR: ${override.reason}` };
+    const strikes = {
+      lateStrikes: override.status === "PL" && override.minutes ? [override.minutes] : [],
+      earlyStrikes: override.status === "LE" && override.minutes ? [override.minutes] : [],
+    };
+    return {
+      ...res,
+      ...strikes,
+      ...(correctedBy === "duty" ? dutyClassPay(res, override.status) : {}),
+      status: override.status,
+      extraDay: 0,
+      corrected: true,
+      correctedBy,
+      reason: correctedBy === "duty" ? override.reason : `Set by HR: ${override.reason}`,
+    };
   }
   if (leave && !off) {
     return {
@@ -79,6 +98,15 @@ export function adjustDay<T extends DayResult>(res: T, override?: DayOverride, l
     };
   }
   return { ...res, extraDay: 0 };
+}
+
+/** Per-class instructors are paid by class, so a duty decision pays the day's classes: all, half or none. */
+function dutyClassPay(res: DayResult & { classes?: ClassResult[]; classPay?: number }, status: DayOverride["status"]) {
+  if (!res.classes?.length) return {};
+  const full = res.classes.reduce((s, c) => s + Number(c.slot.rate), 0);
+  if (status === "HD") return { classPay: full / 2 };
+  const attended = status !== "A";
+  return { classPay: attended ? full : 0, classes: res.classes.map((c) => ({ ...c, attended })) };
 }
 
 /** Computes the status of every day in a range. Days before joining, after exit, or in the future are left out. */
@@ -109,7 +137,7 @@ export function computeDays(input: ComputeInput): ComputedDay[] {
     const adj = adjustDay(res, input.overrides?.get(date),
       leaveType ? { type: leaveType, paid: isPaidLeaveDay(date, input.probationEnd ?? null) } : undefined);
     const isToday = date === input.today;
-    const pending = isToday && (adj.status === "A" || adj.status === "MP");
+    const pending = isToday && !adj.corrected && (adj.status === "A" || adj.status === "MP");
     if (pending) {
       // The day isn't over: an In punch without an Out yet is normal.
       adj.reason = punches.length ? "Today, still in progress" : "Today, no punch yet";

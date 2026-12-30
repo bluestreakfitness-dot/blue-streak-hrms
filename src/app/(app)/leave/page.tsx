@@ -2,10 +2,12 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
-import { cycleForDate } from "@/lib/attendance/cycle";
+import { cycleForDate, shiftCycle } from "@/lib/attendance/cycle";
 import { formatDate, todayIST } from "@/lib/attendance/dates";
 import { CL_NOTICE_WORKING_DAYS, LEAVE_NAMES, LEAVE_PER_MONTH, leaveBalances } from "@/lib/leave/rules";
 import { bookedLeave, REQUEST_STATUS_LABEL, REQUEST_TONE, type CorrectionRow, type LeaveRequestRow } from "@/lib/requests";
+import { dutyRequests } from "@/lib/data";
+import { DUTY_KIND_LABEL, DUTY_STATUS_LABEL, DUTY_TONE, dutyDecider, dutyMarkText, dutyTimes, isDutyKind } from "@/lib/duty/rules";
 import { ActionForm } from "@/components/ActionForm";
 import { RequestActions } from "@/components/RequestActions";
 import { EmptyState, Field, PageHeader, Pill } from "@/components/ui";
@@ -20,16 +22,23 @@ export default async function LeavePage({ searchParams }: PageProps<"/leave">) {
   const sp = await searchParams;
   const fixDate = typeof sp.fix === "string" && /^\d{4}-\d{2}-\d{2}$/.test(sp.fix) ? sp.fix : null;
 
+  const fixKind = isDutyKind(sp.kind) ? sp.kind : undefined;
+
   const supabase = await createClient();
   const { data: emp } = await supabase.from("employees").select("id, branch_id, weekly_off, probation_end_date").eq("id", user.employeeId).single();
   if (!emp) redirect("/login?error=no-access");
   const today = todayIST();
   const cycle = cycleForDate(today);
-  const [{ approved, waiting }, { data: leaves }, { data: fixes }] = await Promise.all([
+  const [{ approved, waiting }, { data: leaves }, { data: fixes }, dutyAll] = await Promise.all([
     bookedLeave(emp),
     supabase.from("leave_requests").select("*").eq("employee_id", emp.id).order("from_date", { ascending: false }).limit(30),
     supabase.from("attendance_corrections").select("*").eq("employee_id", emp.id).order("work_date", { ascending: false }).limit(30),
+    dutyRequests([emp.id], shiftCycle(cycle, -2).start, today),
   ]);
+  const duty = [...dutyAll].reverse();
+  // A rejected request can be asked again while its cycle is open, unless a newer one is there.
+  const canAskAgain = (r: (typeof duty)[number]) => r.status === "rejected" && r.work_date >= cycle.start
+    && !duty.some((o) => o.work_date === r.work_date && o.status !== "cancelled" && o.created_at > r.created_at);
   const balances = leaveBalances(today, emp.probation_end_date, approved, waiting);
   const onProbation = emp.probation_end_date && emp.probation_end_date > today;
 
@@ -78,20 +87,37 @@ export default async function LeavePage({ searchParams }: PageProps<"/leave">) {
 
         <section className="card" id="fix">
           <h2 className="font-bold">Ask to fix a day</h2>
-          <p className="text-xs text-slate-500">Forgot to punch, or the machine missed you? Your manager and HR check it first.</p>
-          <ActionForm action={requestCorrection} submit="Send request" className="mt-3 grid gap-3 sm:grid-cols-2">
+          <p className="text-xs text-slate-500">Forgot to punch, worked different timings, or were out on office work? Pick what happened.</p>
+          <ActionForm key={`${fixDate}${fixKind}`} action={requestCorrection} submit="Send request" className="mt-3 grid gap-3 sm:grid-cols-2">
             <input type="hidden" name="employee_id" value={emp.id} />
-            <CorrectionFields defaultDate={fixDate ?? undefined} min={cycle.start} max={today} />
+            <CorrectionFields defaultKind={fixKind} defaultDate={fixDate ?? undefined} min={cycle.start} max={today} />
           </ActionForm>
         </section>
       </div>
 
       <section>
         <h2 className="mb-3 text-lg font-bold">Your requests</h2>
-        {(leaves ?? []).length + (fixes ?? []).length === 0 ? (
+        {(leaves ?? []).length + (fixes ?? []).length + duty.length === 0 ? (
           <EmptyState title="No requests yet" />
         ) : (
           <ul className="space-y-2">
+            {duty.map((r) => (
+              <li key={r.id} className="card">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-semibold">{formatDate(r.work_date)} · {DUTY_KIND_LABEL[r.kind]}{r.from_time && ` · ${dutyTimes(r)}`}</p>
+                  <Pill tone={DUTY_TONE[r.status]}>{DUTY_STATUS_LABEL[r.status]}</Pill>
+                </div>
+                <p className="text-sm text-slate-500">{r.reason}</p>
+                {r.decided_at && <p className="text-sm text-slate-500">Decision by {dutyDecider(r)}: {dutyMarkText(r)}</p>}
+                {r.remarks && <p className="text-sm text-slate-500">Remarks: {r.remarks}</p>}
+                {(r.status === "pending" || r.status === "referred") && (
+                  <RequestActions action={decideRequest} table="duty" id={r.id} withNote={false} choices={[{ decision: "cancel", label: "Cancel request" }]} />
+                )}
+                {canAskAgain(r) && (
+                  <Link href={`/leave?fix=${r.work_date}&kind=${r.kind}#fix`} className="mt-1 inline-block text-sm font-semibold text-brand-600">Ask again →</Link>
+                )}
+              </li>
+            ))}
             {((leaves ?? []) as LeaveRequestRow[]).map((r) => (
               <li key={r.id} className="card">
                 <div className="flex flex-wrap items-center justify-between gap-2">
