@@ -4,3 +4,5 @@ state.json
 state.json.tmp
 report.txt
 token.txt
+sync-log.txt
+sync-log.old.txt

@@ -58,4 +58,8 @@ and, under Settings, *If the task fails, restart every 1 minute*.
 - It also sends eTimeTrack's machine list. New machines start under the agent's branch. If one PC
   collects from machines at several branches, pick each machine's branch under Settings > eSSL Sync
   Agents > *Machines on this PC*. Punches already received from that machine move with it.
+- Every run adds a line to `sync-log.txt` (this PC's time): how many punches it sent, the newest
+  punch eTimeTrack has saved, or the error. Open it with `notepad sync-log.txt`. At 1 MB it is
+  renamed `sync-log.old.txt` and a new one starts. Errors are also kept for 14 days under Settings >
+  eSSL Sync Agents, so they stay visible after the agent recovers.
 - Different table or column names? Change the `logs` section of `config.json`.
