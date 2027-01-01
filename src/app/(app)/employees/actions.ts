@@ -6,6 +6,7 @@ import { z } from "zod";
 import { getCurrentUser, hasLeft, requireAdmin } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { ONLY_SUPER_ADMIN, onlySuperAdmin } from "@/lib/hrOnly";
 import { loginEmailFor } from "@/lib/roles";
 import { cycleForDate } from "@/lib/attendance/cycle";
 import { todayIST } from "@/lib/attendance/dates";
@@ -136,7 +137,7 @@ export async function removeEsslId(form: FormData) {
 }
 
 export async function setLoginPassword(_: ActionState, form: FormData): Promise<ActionState> {
-  await requireAdmin();
+  const user = await requireAdmin();
   const employeeId = String(form.get("employee_id"));
   const password = String(form.get("password") ?? "");
   if (password.length < 8) return { error: "Use at least 8 characters." };
@@ -149,6 +150,10 @@ export async function setLoginPassword(_: ActionState, form: FormData): Promise<
 
   const admin = createAdminClient();
   if (emp.user_id) {
+    if (user.role !== "owner" && emp.user_id !== user.userId) {
+      const { data: target } = await admin.from("app_users").select("role").eq("user_id", emp.user_id).maybeSingle();
+      if (target?.role === "owner" || target?.role === "hr_admin") return { error: "Only the Super Admin can reset this person's password." };
+    }
     const { error } = await admin.auth.admin.updateUserById(emp.user_id, { password });
     if (error) return { error: error.message };
     return { message: "Password changed. Share it with them privately." };
@@ -175,6 +180,7 @@ export async function requestSalary(_: ActionState, form: FormData): Promise<Act
   const amount = Number(form.get("monthly_total"));
   const effective = String(form.get("effective_from") ?? "");
   const reason = String(form.get("reason") ?? "").trim() || null;
+  if (await onlySuperAdmin(user, employeeId)) return { error: ONLY_SUPER_ADMIN };
   if (!(amount > 0)) return { error: "Enter the new total monthly salary." };
   const openCycleStart = cycleForDate(todayIST()).start;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(effective) || effective < openCycleStart) {
@@ -208,8 +214,9 @@ export async function decideSalary(form: FormData) {
 }
 
 export async function markExit(_: ActionState, form: FormData): Promise<ActionState> {
-  await requireAdmin();
+  const user = await requireAdmin();
   const employeeId = String(form.get("employee_id"));
+  if (await onlySuperAdmin(user, employeeId)) return { error: ONLY_SUPER_ADMIN };
   const exitDate = String(form.get("exit_date") ?? "");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(exitDate)) return { error: "Pick the last working day." };
   const supabase = await createClient();
@@ -248,9 +255,10 @@ const classSchema = z.object({
 });
 
 export async function addClass(_: ActionState, form: FormData): Promise<ActionState> {
-  await requireAdmin();
+  const user = await requireAdmin();
   const p = classSchema.safeParse(Object.fromEntries(form.entries()));
   if (!p.success) return { error: p.error.issues[0].message };
+  if (await onlySuperAdmin(user, p.data.employee_id)) return { error: ONLY_SUPER_ADMIN };
   if (p.data.end_time <= p.data.start_time) return { error: "The class must end after it starts." };
   const days = form.getAll("days").map(Number).filter((d) => d >= 0 && d <= 6);
   if (days.length === 0) return { error: "Tick the days the class runs on." };

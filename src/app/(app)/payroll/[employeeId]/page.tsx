@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireRole } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
+import { onlySuperAdmin } from "@/lib/hrOnly";
 import { shiftCycle } from "@/lib/attendance/cycle";
 import { inr } from "@/lib/payroll/compute";
 import { branchPayroll, cycleKey, parseCycle, savedSlips } from "@/lib/payroll/data";
@@ -13,8 +14,9 @@ import { addAdjustment, removeAdjustment } from "../actions";
 export const metadata = { title: "Pay breakdown" };
 
 export default async function PayBreakdownPage({ params, searchParams }: PageProps<"/payroll/[employeeId]">) {
-  await requireRole("owner", "hr_admin", "accounts");
+  const user = await requireRole("owner", "hr_admin", "accounts");
   const { employeeId } = await params;
+  const readOnly = user.role === "hr_admin" && (await onlySuperAdmin(user, employeeId));
   const sp = await searchParams;
   const cycle = parseCycle(sp.cycle);
   const supabase = await createClient();
@@ -57,7 +59,7 @@ export default async function PayBreakdownPage({ params, searchParams }: PagePro
                 <li key={a.id} className="flex items-center justify-between gap-2 rounded-xl bg-slate-50 px-3 py-2">
                   <span><b className={a.kind === "addition" ? "text-emerald-700" : "text-rose-700"}>{a.kind === "addition" ? "+" : "−"}{inr(a.amount)}</b> {a.label}
                     {a.note && <span className="block text-xs text-slate-500">{a.note}</span>}</span>
-                  {!locked && (
+                  {!locked && !readOnly && (
                     <form action={removeAdjustment}>
                       <input type="hidden" name="id" value={a.id} />
                       <button className="text-xs font-semibold text-rose-600">Remove</button>
@@ -67,7 +69,8 @@ export default async function PayBreakdownPage({ params, searchParams }: PagePro
               ))}
               {row.slip.adjustments.length === 0 && <li className="text-slate-500">None this cycle.</li>}
             </ul>
-            {locked ? <p className="mt-3 text-sm text-slate-500">Locked: add anything new to the next cycle.</p> : (
+            {locked ? <p className="mt-3 text-sm text-slate-500">Locked: add anything new to the next cycle.</p>
+              : readOnly ? <p className="mt-3 text-sm text-slate-500">Only the Super Admin can change an HR Admin&apos;s pay.</p> : (
               <ActionForm action={addAdjustment} submit="Add" className="mt-3 grid gap-3 sm:grid-cols-2">
                 <input type="hidden" name="employee_id" value={emp.id} />
                 <input type="hidden" name="cycle" value={cycleKey(cycle)} />

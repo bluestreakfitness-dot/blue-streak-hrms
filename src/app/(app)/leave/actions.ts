@@ -9,12 +9,14 @@ import { todayIST, type ISODate } from "@/lib/attendance/dates";
 import { checkLeave, leaveDates, overridable } from "@/lib/leave/rules";
 import { bookedLeave } from "@/lib/requests";
 import { isDutyKind } from "@/lib/duty/rules";
+import { ONLY_SUPER_ADMIN, onlySuperAdmin } from "@/lib/hrOnly";
 import { isAdminRole } from "@/lib/roles";
 import type { ActionState } from "@/components/form";
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Pick the dates");
 
 function refresh(employeeId?: string) {
+  revalidatePath("/", "layout"); // the red number on Requests
   revalidatePath("/leave");
   revalidatePath("/requests");
   revalidatePath("/attendance");
@@ -48,6 +50,7 @@ export async function applyLeave(_: ActionState, form: FormData): Promise<Action
   const self = employee_id === user.employeeId;
   const admin = isAdminRole(user.role) && !self;
   if (!self && !admin) return { error: "You can only ask for your own leave." };
+  if (!self && (await onlySuperAdmin(user, employee_id))) return { error: ONLY_SUPER_ADMIN };
 
   const supabase = await createClient();
   const { data: emp } = await supabase.from("employees").select("id, branch_id, weekly_off, probation_end_date").eq("id", employee_id).maybeSingle();
@@ -80,7 +83,7 @@ export async function applyLeave(_: ActionState, form: FormData): Promise<Action
   return {
     message: admin
       ? `Leave recorded: ${dates.length} ${leave_type} day${dates.length === 1 ? "" : "s"}.${unpaid}`
-      : `Sent to your manager: ${dates.length} ${leave_type} day${dates.length === 1 ? "" : "s"}.${unpaid}`,
+      : `Sent to ${user.actualRole === "hr_admin" ? "the Super Admin" : "your manager"}: ${dates.length} ${leave_type} day${dates.length === 1 ? "" : "s"}.${unpaid}`,
   };
 }
 
@@ -107,6 +110,7 @@ export async function requestCorrection(_: ActionState, form: FormData): Promise
   const self = d.employee_id === user.employeeId;
   const admin = isAdminRole(user.role) && !self;
   if (!self && !admin) return { error: "You can only ask to fix your own attendance." };
+  if (!self && (await onlySuperAdmin(user, d.employee_id))) return { error: ONLY_SUPER_ADMIN };
   const today = todayIST();
   if (d.work_date > today) return { error: "That day hasn't happened yet." };
   if (!admin && d.work_date < cycleForDate(today).start) return { error: "Only days in the open salary cycle can be fixed. Ask HR about older days." };
@@ -124,7 +128,7 @@ export async function requestCorrection(_: ActionState, form: FormData): Promise
     });
     if (error) return { error: friendly(error.message) };
     refresh(d.employee_id);
-    return { message: "Sent to HR, who will refer it to your branch manager." };
+    return { message: user.actualRole === "hr_admin" ? "Sent to the Super Admin, who decides." : "Sent to HR, who will refer it to your branch manager." };
   }
   let punch_time: string | null = null;
   let set_status: string | null = null;
@@ -142,7 +146,7 @@ export async function requestCorrection(_: ActionState, form: FormData): Promise
   });
   if (error) return { error: friendly(error.message) };
   refresh(d.employee_id);
-  return { message: admin ? "Saved. The day is recalculated." : "Sent to your manager for approval." };
+  return { message: admin ? "Saved. The day is recalculated." : user.actualRole === "hr_admin" ? "Sent to the Super Admin for approval." : "Sent to your manager for approval." };
 }
 
 const TABLES = { leave: "leave_requests", correction: "attendance_corrections" } as const;

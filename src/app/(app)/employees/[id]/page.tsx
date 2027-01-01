@@ -6,6 +6,7 @@ import { cycleByName, cycleForDate, cycleLabel, shiftCycle, workingDays } from "
 import { daysBetweenInclusive, formatDate, minutesToTime, todayIST, weekday } from "@/lib/attendance/dates";
 import { STATUS_LABELS, fmtDur, type DayStatus } from "@/lib/attendance/engine";
 import { employeeAttendance, listBranches, shiftSummary } from "@/lib/data";
+import { onlySuperAdmin } from "@/lib/hrOnly";
 import { isAdminRole, seesPay } from "@/lib/roles";
 import { Avatar } from "@/components/Avatar";
 import { ActionForm } from "@/components/ActionForm";
@@ -33,7 +34,11 @@ export default async function EmployeePage({ params, searchParams }: PageProps<"
   if (!emp) notFound();
 
   const isSelf = emp.id === user.employeeId;
+  // On an HR Admin's personal profile the app shows only what an employee sees.
+  if (!isSelf && user.role === "employee") notFound();
   const admin = isAdminRole(user.role);
+  // Leave, fixes, pay and exit of an HR Admin (this one included) are the Super Admin's to change.
+  const decides = admin && !(await onlySuperAdmin(user, emp.id));
   const pay = seesPay(user.role) || isSelf;
 
   const today = todayIST();
@@ -95,6 +100,13 @@ export default async function EmployeePage({ params, searchParams }: PageProps<"
           {admin && <Link href={`/employees/${id}/edit`} className="btn-secondary">Edit profile</Link>}
         </div>
       </section>
+
+      {admin && !decides && (
+        <p className="rounded-2xl bg-amber-50 p-4 text-sm text-amber-800">
+          {isSelf ? "This is your own profile. Only" : "This person is an HR Admin. Only"} the Super Admin can change {isSelf ? "your" : "their"} leave, attendance, salary or last working day.
+          {isSelf && " To ask for leave or a fix, switch to My profile at the top."}
+        </p>
+      )}
 
       {/* Salary cycle calendar */}
       <section className="card">
@@ -180,11 +192,11 @@ export default async function EmployeePage({ params, searchParams }: PageProps<"
                     {d.pending ? <span className="font-semibold text-slate-400">Today</span> : <StatusChip status={d.status} />}
                   </div>
                 </div>
-                <DutyNotes rows={duty.filter((r) => r.work_date === d.date)} />
+                <DutyNotes rows={duty.filter((r) => r.work_date === d.date)} hrAdmin={isSelf && user.actualRole === "hr_admin"} />
                 {!isSelf && (user.role === "owner" || user.role === "branch_manager") && duty.some((r) => r.work_date === d.date && r.decided_at) && (
                   <Link href={`/requests?view=attended&cycle=${cycleKey(cycle)}`} className="mt-1 inline-block text-xs font-semibold text-brand-600">Change the decision →</Link>
                 )}
-                {admin && !isSelf && fixable(d.status) && (
+                {decides && !isSelf && fixable(d.status) && (
                   <details className="mt-1" open={focusDay === d.date}>
                     <summary className="cursor-pointer text-xs font-semibold text-brand-600">Fix this day</summary>
                     <ActionForm action={requestCorrection} submit="Save fix" className="mt-2 grid gap-2 rounded-xl bg-slate-50 p-3 sm:grid-cols-2">
@@ -219,7 +231,7 @@ export default async function EmployeePage({ params, searchParams }: PageProps<"
               ))}
             </div>
             {onProbation && <p className="mt-2 text-xs text-amber-700">On probation: leave before {formatDate(emp.probation_end_date)} is unpaid.</p>}
-            {admin && !isSelf && (
+            {decides && !isSelf && (
               <details className="mt-3">
                 <summary className="cursor-pointer text-sm font-semibold text-brand-600">Record leave</summary>
                 <ActionForm action={applyLeave} submit="Save leave" className="mt-3 grid gap-3 sm:grid-cols-2">
@@ -246,7 +258,7 @@ export default async function EmployeePage({ params, searchParams }: PageProps<"
                     <li key={f.id} className="rounded-xl bg-slate-50 px-3 py-2">
                       <b>{formatDate(f.work_date)}</b>: {f.kind === "punch" ? `punch added at ${f.punch_time?.slice(0, 5)}` : `set to ${f.set_status}`}
                       <span className="block text-xs text-slate-500">{f.reason}</span>
-                      {admin && !isSelf && <RequestActions action={decideRequest} table="correction" id={f.id} withNote={false} choices={[{ decision: "cancel", label: "Undo" }]} />}
+                      {decides && !isSelf && <RequestActions action={decideRequest} table="correction" id={f.id} withNote={false} choices={[{ decision: "cancel", label: "Undo" }]} />}
                     </li>
                   ))}
                 </ul>
@@ -315,7 +327,7 @@ export default async function EmployeePage({ params, searchParams }: PageProps<"
                     <b>{c.name}</b> {c.start}–{c.end}{pay && <> · {inr(c.rate)} a class</>}
                     <span className="block text-xs text-slate-500">{c.days.length === 7 ? "Every day" : c.days.map((d) => WD[d]).join(", ")}</span>
                   </span>
-                  {admin && (
+                  {decides && (
                     <form action={removeClass}>
                       <input type="hidden" name="id" value={c.id} />
                       <input type="hidden" name="employee_id" value={id} />
@@ -326,7 +338,7 @@ export default async function EmployeePage({ params, searchParams }: PageProps<"
               ))}
               {!perClass && <li className="text-slate-500">No classes yet.</li>}
             </ul>
-            {admin && (
+            {decides && (
               <details className="mt-3">
                 <summary className="cursor-pointer text-sm font-semibold text-brand-600">Add a class</summary>
                 <ActionForm action={addClass} submit="Add class" className="mt-3 grid gap-3 sm:grid-cols-2">
@@ -368,7 +380,7 @@ export default async function EmployeePage({ params, searchParams }: PageProps<"
               ))}
               {salaryRows.length === 0 && <li className="text-slate-500">No salary recorded yet.</li>}
             </ul>
-            {admin && (
+            {decides && (
               <details className="mt-3">
                 <summary className="cursor-pointer text-sm font-semibold text-brand-600">Revise salary</summary>
                 <ActionForm action={requestSalary} submit={user.role === "owner" ? "Save salary" : "Send for approval"} className="mt-3 grid gap-3 sm:grid-cols-2">
@@ -400,7 +412,7 @@ export default async function EmployeePage({ params, searchParams }: PageProps<"
                 <input name="password" type="text" minLength={8} placeholder="New password (8+ characters)" className="input flex-1" autoComplete="off" required />
               </ActionForm>}
             </div>
-            {emp.status !== "exited" && (
+            {decides && emp.status !== "exited" && (
               <details>
                 <summary className="cursor-pointer text-sm font-semibold text-rose-600">Mark as leaving</summary>
                 <ActionForm action={markExit} submit="Save last working day" submitClass="btn-danger" className="mt-3 flex flex-wrap items-end gap-2">

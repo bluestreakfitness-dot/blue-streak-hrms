@@ -3,6 +3,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { formatDate, toIST, todayIST } from "@/lib/attendance/dates";
 import { listBranches } from "@/lib/data";
+import { forMyBranch, myBranch } from "@/lib/myBranch";
 import { isAdminRole } from "@/lib/roles";
 import { ActionForm } from "@/components/ActionForm";
 import { EmptyState, Field, PageHeader, Pill } from "@/components/ui";
@@ -19,8 +20,11 @@ export default async function NoticesPage() {
   const user = await getCurrentUser();
   const admin = isAdminRole(user.role);
   const supabase = await createClient();
+  let list = supabase.from("notices").select("*");
+  // An HR Admin on their personal profile sees the notices any employee of their branch would.
+  if (!admin && isAdminRole(user.actualRole)) list = forMyBranch(list, await myBranch(user));
   const [{ data }, { data: reads }, branches] = await Promise.all([
-    supabase.from("notices").select("*").order("pinned", { ascending: false }).order("publish_at", { ascending: false }).limit(100),
+    list.order("pinned", { ascending: false }).order("publish_at", { ascending: false }).limit(100),
     supabase.from("notice_reads").select("notice_id, acknowledged_at").eq("user_id", user.userId),
     listBranches(),
   ]);

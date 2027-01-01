@@ -39,6 +39,10 @@ Phase 2 adds:
   Absent) and adds remarks that show on that date. Late and Left early take minutes and count as strikes. A rejected
   request can be asked again, and the manager can change a decision until payroll for the cycle is locked. With no
   manager login HR decides; the Owner always can. Between this and an HR fix on the same day, the later one wins.
+- **HR Admins' own matters** go straight to the Super Admin (the Owner role): only the Owner can decide their
+  requests, change their pay or mark them as leaving, and the database enforces it. HR Admins whose login is linked
+  to their employee record can switch between the HR panel and *My profile*, the app as any employee sees it.
+- **Red number on Requests**: leave + attendance fixes + shift changes and official duty waiting, refreshed every minute.
 - **Payroll** (`/payroll`, rules in `src/lib/payroll/compute.ts` with tests): per branch and cycle. Per-day =
   monthly salary / working days; paid days x per-day (each day at the salary in force that day), extra days for
   confirmed Sunday/holiday work, strike deductions, bonus, and additions/deductions (advance, fine, incentive…).

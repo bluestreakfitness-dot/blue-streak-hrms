@@ -1,7 +1,9 @@
 import { AppShell, type NavItem } from "@/components/AppShell";
 import { getCurrentUser } from "@/lib/auth";
 import { isAdminRole, ROLE_LABELS, seesPay } from "@/lib/roles";
+import { waitingRequestCount } from "@/lib/requestCount";
 import { signOut } from "../login/actions";
+import { switchView } from "./view-actions";
 
 export default async function AppLayout({ children }: LayoutProps<"/">) {
   const user = await getCurrentUser();
@@ -27,14 +29,17 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
       nav.push({ href: "/attendance/import", label: "Import", icon: "⬆️" });
       nav.push({ href: "/settings", label: "Settings", icon: "⚙️" });
     }
-    if (user.employeeId) {
+    // HR Admins have the switch at the top for this.
+    if (user.employeeId && user.role !== "hr_admin") {
       nav.push({ href: `/employees/${user.employeeId}`, label: "My profile", icon: "🙂" });
       nav.push({ href: "/leave", label: "My leave", icon: "🌴" });
       nav.push({ href: "/salary", label: "My salary", icon: "🧾" });
     }
   }
   return (
-    <AppShell nav={nav} user={{ name: user.name, roleLabel: ROLE_LABELS[user.role] }} signOut={signOut}>
+    <AppShell nav={nav} badges={{ requests: await waitingRequestCount() }}
+      viewSwitch={user.actualRole === "hr_admin" ? { personal: user.role === "employee", action: switchView } : null}
+      user={{ name: user.name, roleLabel: ROLE_LABELS[user.role] }} signOut={signOut}>
       {children}
     </AppShell>
   );

@@ -5,7 +5,7 @@ import { useState } from "react";
 type Kind = "punch" | "shift_change" | "official_duty" | "status";
 
 /** Date, what to fix and why. Employees can also say their shift was changed or they were on official duty. */
-export function CorrectionFields({ defaultDate, fixedDate, min, max, hr = false, defaultKind = "punch" }: {
+export function CorrectionFields({ defaultDate, fixedDate, min, max, hr = false, defaultKind = "punch", decider = "HR refers this to your branch manager, who decides." }: {
   defaultDate?: string;
   /** Fixing a known day: the date isn't asked for. */
   fixedDate?: string;
@@ -13,6 +13,8 @@ export function CorrectionFields({ defaultDate, fixedDate, min, max, hr = false,
   max?: string;
   hr?: boolean;
   defaultKind?: Kind;
+  /** Who decides a shift-change or official-duty request. */
+  decider?: string;
 }) {
   const [kind, setKind] = useState<Kind>(defaultKind);
   return (
@@ -55,7 +57,7 @@ export function CorrectionFields({ defaultDate, fixedDate, min, max, hr = false,
             <span className="text-sm text-slate-500">to</span>
             <input type="time" name="to_time" aria-label="To" className="input" required={kind === "shift_change"} />
           </div>
-          <span className="mt-1 block text-xs text-slate-500">HR refers this to your branch manager, who decides.</span>
+          <span className="mt-1 block text-xs text-slate-500">{decider}</span>
         </div>
       )}
       <label className="block">

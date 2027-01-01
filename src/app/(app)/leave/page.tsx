@@ -5,9 +5,9 @@ import { createClient } from "@/lib/supabase/server";
 import { cycleForDate, shiftCycle } from "@/lib/attendance/cycle";
 import { formatDate, todayIST } from "@/lib/attendance/dates";
 import { CL_NOTICE_WORKING_DAYS, LEAVE_NAMES, LEAVE_PER_MONTH, leaveBalances } from "@/lib/leave/rules";
-import { bookedLeave, REQUEST_STATUS_LABEL, REQUEST_TONE, type CorrectionRow, type LeaveRequestRow } from "@/lib/requests";
+import { bookedLeave, REQUEST_TONE, requestStatusLabel, type CorrectionRow, type LeaveRequestRow } from "@/lib/requests";
 import { dutyRequests } from "@/lib/data";
-import { DUTY_KIND_LABEL, DUTY_STATUS_LABEL, DUTY_TONE, dutyDecider, dutyMarkText, dutyTimes, isDutyKind } from "@/lib/duty/rules";
+import { DUTY_KIND_LABEL, DUTY_TONE, dutyDecider, dutyMarkText, dutyStatusLabel, dutyTimes, isDutyKind } from "@/lib/duty/rules";
 import { ActionForm } from "@/components/ActionForm";
 import { RequestActions } from "@/components/RequestActions";
 import { EmptyState, Field, PageHeader, Pill } from "@/components/ui";
@@ -22,6 +22,7 @@ export default async function LeavePage({ searchParams }: PageProps<"/leave">) {
   const sp = await searchParams;
   const fixDate = typeof sp.fix === "string" && /^\d{4}-\d{2}-\d{2}$/.test(sp.fix) ? sp.fix : null;
 
+  const hrAdmin = user.actualRole === "hr_admin"; // their requests go straight to the Super Admin
   const fixKind = isDutyKind(sp.kind) ? sp.kind : undefined;
 
   const supabase = await createClient();
@@ -87,10 +88,10 @@ export default async function LeavePage({ searchParams }: PageProps<"/leave">) {
 
         <section className="card" id="fix">
           <h2 className="font-bold">Ask to fix a day</h2>
-          <p className="text-xs text-slate-500">Forgot to punch, worked different timings, or were out on office work? Pick what happened.</p>
+          <p className="text-xs text-slate-500">Forgot to punch, worked different timings, or were out on office work? Pick what happened.{hrAdmin && " Your requests go straight to the Super Admin."}</p>
           <ActionForm key={`${fixDate}${fixKind}`} action={requestCorrection} submit="Send request" className="mt-3 grid gap-3 sm:grid-cols-2">
             <input type="hidden" name="employee_id" value={emp.id} />
-            <CorrectionFields defaultKind={fixKind} defaultDate={fixDate ?? undefined} min={cycle.start} max={today} />
+            <CorrectionFields decider={hrAdmin ? "This goes to the Super Admin, who decides." : undefined} defaultKind={fixKind} defaultDate={fixDate ?? undefined} min={cycle.start} max={today} />
           </ActionForm>
         </section>
       </div>
@@ -105,7 +106,7 @@ export default async function LeavePage({ searchParams }: PageProps<"/leave">) {
               <li key={r.id} className="card">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="font-semibold">{formatDate(r.work_date)} · {DUTY_KIND_LABEL[r.kind]}{r.from_time && ` · ${dutyTimes(r)}`}</p>
-                  <Pill tone={DUTY_TONE[r.status]}>{DUTY_STATUS_LABEL[r.status]}</Pill>
+                  <Pill tone={DUTY_TONE[r.status]}>{dutyStatusLabel(r.status, hrAdmin)}</Pill>
                 </div>
                 <p className="text-sm text-slate-500">{r.reason}</p>
                 {r.decided_at && <p className="text-sm text-slate-500">Decision by {dutyDecider(r)}: {dutyMarkText(r)}</p>}
@@ -122,7 +123,7 @@ export default async function LeavePage({ searchParams }: PageProps<"/leave">) {
               <li key={r.id} className="card">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="font-semibold">{r.leave_type} · {formatDate(r.from_date)}{r.to_date !== r.from_date && ` to ${formatDate(r.to_date)}`}</p>
-                  <Pill tone={REQUEST_TONE[r.status]}>{REQUEST_STATUS_LABEL[r.status]}</Pill>
+                  <Pill tone={REQUEST_TONE[r.status]}>{requestStatusLabel(r.status, hrAdmin)}</Pill>
                 </div>
                 {r.reason && <p className="text-sm text-slate-500">{r.reason}</p>}
                 {r.recommend_note && <p className="text-sm text-slate-500">Manager: {r.recommend_note}</p>}
@@ -136,7 +137,7 @@ export default async function LeavePage({ searchParams }: PageProps<"/leave">) {
               <li key={r.id} className="card">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="font-semibold">Fix {formatDate(r.work_date)} · {r.kind === "punch" ? `add punch at ${r.punch_time?.slice(0, 5)}` : `mark ${r.set_status}`}</p>
-                  <Pill tone={REQUEST_TONE[r.status]}>{REQUEST_STATUS_LABEL[r.status]}</Pill>
+                  <Pill tone={REQUEST_TONE[r.status]}>{requestStatusLabel(r.status, hrAdmin)}</Pill>
                 </div>
                 <p className="text-sm text-slate-500">{r.reason}</p>
                 {r.recommend_note && <p className="text-sm text-slate-500">Manager: {r.recommend_note}</p>}

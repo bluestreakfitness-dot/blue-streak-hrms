@@ -1,9 +1,11 @@
 "use server";
 
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { loginEmailFor } from "@/lib/roles";
 import { hasLeft } from "@/lib/auth";
+import { VIEW_COOKIE } from "@/lib/view";
 import type { ActionState } from "@/components/form";
 
 export async function signInWithPassword(_: ActionState, form: FormData): Promise<ActionState> {
@@ -64,5 +66,6 @@ export async function verifyOtp(_: ActionState, form: FormData): Promise<ActionS
 export async function signOut() {
   const supabase = await createClient();
   await supabase.auth.signOut();
+  (await cookies()).delete(VIEW_COOKIE);
   redirect("/login");
 }
