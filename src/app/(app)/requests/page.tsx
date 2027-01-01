@@ -6,6 +6,8 @@ import { formatDate, minutesToTime, todayIST, toIST } from "@/lib/attendance/dat
 import { attendanceForEmployees, listBranches, pickBranch } from "@/lib/data";
 import { leaveBalances, leaveDates } from "@/lib/leave/rules";
 import { bookedLeave, REQUEST_STATUS_LABEL, REQUEST_TONE, type CorrectionRow, type LeaveRequestRow } from "@/lib/requests";
+import { hrEmployeeIds, onlySuperAdmin } from "@/lib/hrOnly";
+import { waitingScope } from "@/lib/requestCount";
 import { isAdminRole } from "@/lib/roles";
 import { RequestActions } from "@/components/RequestActions";
 import { EmptyState, PageHeader, Pill, StatusChip } from "@/components/ui";
@@ -47,17 +49,17 @@ export default async function RequestsPage({ searchParams }: PageProps<"/request
   }
   const admin = isAdminRole(user.role);
   const supabase = await createClient();
-  const waitingFor = admin ? ["pending", "recommended"] : ["pending"];
+  const [{ steps: waitingFor, dutySteps, shows }, hrIds] = await Promise.all([waitingScope(), hrEmployeeIds()]);
   const [{ data: leaves }, { data: fixes }, { data: duty }] = await Promise.all([
     supabase.from("leave_requests").select(`*, ${EMP_COLS}`).in("status", waitingFor).order("from_date"),
     supabase.from("attendance_corrections").select(`*, ${EMP_COLS}`).in("status", waitingFor).order("work_date"),
     // Before its migration is run this returns nothing, and the section is simply empty.
-    supabase.from("duty_requests").select(`*, ${EMP_COLS}`).in("status", admin ? ["pending", "referred"] : ["referred"]).order("work_date"),
+    supabase.from("duty_requests").select(`*, ${EMP_COLS}`).in("status", dutySteps).order("work_date"),
   ]);
-  const dutyRows = ((duty ?? []) as DutyWithEmp[]).filter((r) => r.employee_id !== user.employeeId || user.role === "owner");
-  // Branch managers can't act on their own requests.
-  const leaveRows = ((leaves ?? []) as (LeaveRequestRow & { employees: Emp })[]).filter((r) => r.employee_id !== user.employeeId || user.role === "owner");
-  const fixRows = ((fixes ?? []) as (CorrectionRow & { employees: Emp })[]).filter((r) => r.employee_id !== user.employeeId || user.role === "owner");
+  const dutyRows = ((duty ?? []) as DutyWithEmp[]).filter(shows);
+  // Nobody acts on their own requests, and only the Owner acts on HR Admins'.
+  const leaveRows = ((leaves ?? []) as (LeaveRequestRow & { employees: Emp })[]).filter(shows);
+  const fixRows = ((fixes ?? []) as (CorrectionRow & { employees: Emp })[]).filter(shows);
 
   // Leave balance next to each request.
   const today = todayIST();
@@ -81,13 +83,16 @@ export default async function RequestsPage({ searchParams }: PageProps<"/request
       hasManager.set(k, data === true);
     }));
   }
+  const fromHr = (r: { employee_id: string }) => hrIds.has(r.employee_id);
   const skipsManager = (r: { status: string; employees: Emp }) => admin && r.status === "pending" && hasManager.get(managerKey(r.employees)) === true;
 
   const actions = (r: { status: string; employees: Emp }) => admin
     ? [{ decision: "approve" as const, label: skipsManager(r) ? "Approve without manager" : "Approve", tone: "primary" as const }, { decision: "reject" as const, label: "Reject" }]
     : r.status === "pending" ? [{ decision: "recommend" as const, label: "Recommend", tone: "primary" as const }, { decision: "reject" as const, label: "Reject" }] : [];
   const notePlaceholder = (r: { status: string; employees: Emp }) => skipsManager(r) ? "Reason, needed to approve without the manager" : "Comment (optional)";
-  const stage = (r: { status: string; employees: Emp; recommend_note: string | null }) => r.status === "recommended"
+  const stage = (r: { employee_id: string; status: string; employees: Emp; recommend_note: string | null }) => fromHr(r)
+    ? <Pill tone="amber">HR Admin, only you can decide</Pill>
+    : r.status === "recommended"
     ? <Pill tone="blue">Recommended by manager</Pill>
     : !admin ? <Pill tone="amber">Waiting for you</Pill>
     : skipsManager(r) ? <Pill tone="amber">Waiting for branch manager</Pill>
@@ -145,7 +150,7 @@ export default async function RequestsPage({ searchParams }: PageProps<"/request
         )}
       </section>
 
-      <DutyWaiting rows={dutyRows} user={user} />
+      <DutyWaiting rows={dutyRows} user={user} hrIds={hrIds} />
 
       {admin && <Exceptions branchParam={typeof sp.branch === "string" ? sp.branch : undefined} user={user} />}
     </div>
@@ -284,7 +289,7 @@ async function Attended({ user, branchParam, cycleParam }: { user: CurrentUser; 
 }
 
 /** Days that need HR before payroll: missing punches and unconfirmed work on off days, this cycle. */
-async function Exceptions({ branchParam, user }: { branchParam?: string; user: { role: string; branchIds: string[] } }) {
+async function Exceptions({ branchParam, user }: { branchParam?: string; user: CurrentUser }) {
   const branches = (await listBranches()).filter((b) => user.role === "owner" || user.branchIds.length === 0 || user.branchIds.includes(b.id));
   const branchId = await pickBranch(branchParam, branches);
   const supabase = await createClient();
@@ -294,6 +299,7 @@ async function Exceptions({ branchParam, user }: { branchParam?: string; user: {
     .select("id, full_name, employee_code, branch_id, date_of_joining, exit_date, weekly_off, shift_template_id, probation_end_date")
     .eq("branch_id", branchId).neq("status", "exited").order("full_name");
   const att = await attendanceForEmployees(emps ?? [], cycle.start, cycle.end);
+  const locked = new Set((await Promise.all((emps ?? []).map(async (e) => ((await onlySuperAdmin(user, e.id)) ? e.id : null)))).filter(Boolean));
   const items = (emps ?? []).flatMap((e) => {
     const days = (att.get(e.id)?.days ?? []).filter((d) => !d.pending);
     const noShift = days.find((d) => d.status === "NS"); // one row is enough
@@ -324,9 +330,9 @@ async function Exceptions({ branchParam, user }: { branchParam?: string; user: {
                   <td className="whitespace-nowrap">{formatDate(d.date)} <StatusChip status={d.status} /></td>
                   <td className="text-slate-600">{d.punchTimes.map(minutesToTime).join(" · ") || "—"}</td>
                   <td>
-                    <Link href={d.status === "NS" ? `/employees/${e.id}/edit` : `/employees/${e.id}?day=${d.date}#d-${d.date}`} className="text-sm font-semibold text-brand-600">
+                    {locked.has(e.id) ? <span className="text-sm text-slate-500">Only the Super Admin can fix this</span> : <Link href={d.status === "NS" ? `/employees/${e.id}/edit` : `/employees/${e.id}?day=${d.date}#d-${d.date}`} className="text-sm font-semibold text-brand-600">
                       {d.status === "MP" ? "Add the missing punch" : d.status === "NS" ? "Assign a shift" : "Confirm the extra day"} →
-                    </Link>
+                    </Link>}
                   </td>
                 </tr>
               ))}

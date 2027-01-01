@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { requireRole } from "@/lib/auth";
+import { ONLY_SUPER_ADMIN, onlySuperAdmin } from "@/lib/hrOnly";
 import { createClient } from "@/lib/supabase/server";
 import { todayIST } from "@/lib/attendance/dates";
 import { branchPayroll, parseCycle } from "@/lib/payroll/data";
@@ -20,9 +21,10 @@ const adjSchema = z.object({
 });
 
 export async function addAdjustment(_: ActionState, form: FormData): Promise<ActionState> {
-  await requireRole(...PAY_ROLES);
+  const user = await requireRole(...PAY_ROLES);
   const p = adjSchema.safeParse(Object.fromEntries(form.entries()));
   if (!p.success) return { error: p.error.issues[0].message };
+  if (user.role === "hr_admin" && (await onlySuperAdmin(user, p.data.employee_id))) return { error: ONLY_SUPER_ADMIN };
   const c = parseCycle(p.data.cycle);
   const supabase = await createClient();
   const { error } = await supabase.from("payroll_adjustments").insert({

@@ -40,7 +40,7 @@ export default async function PuzzlePage() {
   const board = new Map(boards);
   const solved = (mine ?? []).some((a) => a.correct);
   const triesLeft = Math.max(0, 3 - (mine ?? []).length);
-  const cannotPlay = admin || (open && open.created_by === user.userId);
+  const cannotPlay = isAdminRole(user.actualRole) || (open && open.created_by === user.userId);
   const nextDrop = next as string | null;
 
   return (

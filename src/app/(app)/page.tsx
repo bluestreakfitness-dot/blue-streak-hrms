@@ -6,6 +6,7 @@ import { cycleForDate, cycleLabel } from "@/lib/attendance/cycle";
 import { formatDate, hoursSince, minutesToTime, toIST, todayIST } from "@/lib/attendance/dates";
 import { employeeAttendance } from "@/lib/data";
 import { punchAlerts } from "@/lib/punchAlerts";
+import { waitingRequestCount } from "@/lib/requestCount";
 import { isAdminRole } from "@/lib/roles";
 import { EmptyState, Pill, Stat, StatusChip } from "@/components/ui";
 import { Community } from "@/components/Community";
@@ -14,9 +15,10 @@ import { PunchWarning } from "@/components/PunchWarning";
 export default async function HomePage({ searchParams }: PageProps<"/">) {
   const user = await getCurrentUser();
   const { error } = await searchParams;
-  const banner = error === "forbidden" && (
-    <p className="mb-4 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-800">That page is only for HR and the Owner.</p>
-  );
+  const message = error === "forbidden"
+    ? user.actualRole === "hr_admin" ? "That page is part of the HR panel. Switch to HR Admin at the top to open it." : "That page is only for HR and the Owner."
+    : error === "no-profile" ? "This login isn't linked to your employee profile. Ask the Super Admin to open Settings > Staff access, pick your name and give it the HR Admin role." : null;
+  const banner = message && <p className="mb-4 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-800">{message}</p>;
   if (user.role === "employee") {
     if (!user.employeeId) redirect("/login?error=no-access");
     return <>{banner}<EmployeeHome user={user} /></>;
@@ -33,23 +35,17 @@ async function StaffHome({ user }: { user: CurrentUser }) {
   const supabase = await createClient();
   const today = todayIST();
   const cycle = cycleForDate(today);
-  const [emps, unknown, health, pending, leaveWaiting, fixWaiting, dutyWaiting, punches] = await Promise.all([
+  const [emps, unknown, health, pending, waitingRequests, punches] = await Promise.all([
     supabase.from("employees").select("branch_id, status").neq("status", "exited"),
     supabase.from("unknown_punches").select("branch_id, punch_count"),
     supabase.from("branch_punch_health").select("branch_id, name, last_punch_at").order("name"),
     user.role === "owner"
       ? supabase.from("salary_versions").select("id", { count: "exact", head: true }).eq("status", "pending")
       : Promise.resolve({ count: 0 }),
-    supabase.from("leave_requests").select("id", { count: "exact", head: true })
-      .in("status", isAdminRole(user.role) ? ["pending", "recommended"] : ["pending"]),
-    supabase.from("attendance_corrections").select("id", { count: "exact", head: true })
-      .in("status", isAdminRole(user.role) ? ["pending", "recommended"] : ["pending"]),
-    supabase.from("duty_requests").select("id", { count: "exact", head: true })
-      .in("status", isAdminRole(user.role) ? ["pending", "referred"] : ["referred"]),
+    waitingRequestCount(),
     isAdminRole(user.role) ? punchAlerts() : null,
   ]);
   const silent = new Set(punches?.alerts.flatMap((a) => a.branches.map((b) => b.id)));
-  const waitingRequests = user.role === "accounts" ? 0 : (leaveWaiting.count ?? 0) + (fixWaiting.count ?? 0) + (dutyWaiting.count ?? 0);
   const active = emps.data ?? [];
   const byBranch = new Map<string, number>();
   for (const e of active) byBranch.set(e.branch_id, (byBranch.get(e.branch_id) ?? 0) + 1);

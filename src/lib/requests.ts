@@ -49,6 +49,10 @@ export const REQUEST_STATUS_LABEL: Record<LeaveRequestRow["status"], string> = {
   cancelled: "Cancelled",
 };
 
+/** An HR Admin's own requests wait for the Super Admin at every step. */
+export const requestStatusLabel = (status: LeaveRequestRow["status"], hrAdmin: boolean) =>
+  hrAdmin && (status === "pending" || status === "recommended") ? "Waiting for Super Admin" : REQUEST_STATUS_LABEL[status];
+
 export const REQUEST_TONE = {
   pending: "amber",
   recommended: "blue",

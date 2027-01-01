@@ -5,6 +5,7 @@ import type { CurrentUser } from "@/lib/auth";
 import { formatDate, minutesToTime, toIST } from "@/lib/attendance/dates";
 import { istRange } from "@/lib/data";
 import { DUTY_KIND_LABEL, DUTY_STATUS_LABEL, DUTY_TONE, checkAgainstPunches, dutyMarkText, dutyTimes, latestDecisions, suggestedMark, type DutyRow } from "@/lib/duty/rules";
+import { hrEmployeeIds } from "@/lib/hrOnly";
 import { isAdminRole } from "@/lib/roles";
 import { DutyDecisionForm } from "@/components/DutyDecisionForm";
 import { RequestActions } from "@/components/RequestActions";
@@ -28,10 +29,10 @@ export async function managersFor(rows: { employees: Emp }[]): Promise<(e: Emp) 
   return (e) => has.get(managerKey(e)) === true;
 }
 
-/** Same rule as the database: the Owner always, the branch manager, or HR where there is no manager. Never your own. */
-function mayDecide(user: CurrentUser, r: DutyWithEmp, hasManager: (e: Emp) => boolean) {
+/** Same rule as the database: the Owner always (and alone for HR Admins), the branch manager, or HR where there is no manager. Never your own. */
+function mayDecide(user: CurrentUser, r: DutyWithEmp, hasManager: (e: Emp) => boolean, hrIds: Set<string>) {
   if (user.role === "owner") return true;
-  if (r.employee_id === user.employeeId || r.decided_role === "owner") return false;
+  if (hrIds.has(r.employee_id) || r.employee_id === user.employeeId || r.decided_role === "owner") return false;
   return user.role === "branch_manager" ? r.status !== "pending" : isAdminRole(user.role) && !hasManager(r.employees);
 }
 
@@ -53,7 +54,7 @@ function Head({ r, children }: { r: DutyWithEmp; children: ReactNode }) {
 }
 
 /** Requests waiting for HR to refer, or for the branch manager to decide. */
-export async function DutyWaiting({ rows, user }: { rows: DutyWithEmp[]; user: CurrentUser }) {
+export async function DutyWaiting({ rows, user, hrIds }: { rows: DutyWithEmp[]; user: CurrentUser; hrIds: Set<string> }) {
   const admin = isAdminRole(user.role);
   const supabase = await createClient();
   const [hasManager, punches] = await Promise.all([
@@ -72,16 +73,17 @@ export async function DutyWaiting({ rows, user }: { rows: DutyWithEmp[]; user: C
       {rows.length === 0 ? <EmptyState title="None waiting" /> : (
         <ul className="space-y-3">
           {rows.map((r, i) => {
-            const managed = hasManager(r.employees);
+            const managed = hasManager(r.employees) && !hrIds.has(r.employee_id);
             const check = checkAgainstPunches(r, punches[i]);
             const s = suggestedMark(r, check);
             const form = <DutyDecisionForm action={decideDuty} id={r.id} start={{ decision: "approved", mark: s.mark, minutes: s.minutes, remarks: "" }} />;
-            const decide = mayDecide(user, r, hasManager);
+            const decide = mayDecide(user, r, hasManager, hrIds);
             const refer = admin && managed && r.status === "pending";
             return (
               <li key={r.id} className="card">
                 <Head r={r}>
-                  {decide && !admin ? <Pill tone="amber">Waiting for you</Pill>
+                  {hrIds.has(r.employee_id) ? <Pill tone="amber">HR Admin, only you can decide</Pill>
+                    : decide && !admin ? <Pill tone="amber">Waiting for you</Pill>
                     : admin && !managed ? <Pill tone="slate">No branch manager, comes to you</Pill>
                     : <Pill tone={DUTY_TONE[r.status]}>{DUTY_STATUS_LABEL[r.status]}</Pill>}
                 </Head>
@@ -110,7 +112,7 @@ export async function DutyWaiting({ rows, user }: { rows: DutyWithEmp[]; user: C
 export async function DutyAttended({ rows, user, name, when }: {
   rows: DutyWithEmp[]; user: CurrentUser; name: (id: string | null) => string; when: (ts: string | null) => string;
 }) {
-  const hasManager = await managersFor(rows);
+  const [hasManager, hrIds] = await Promise.all([managersFor(rows), hrEmployeeIds()]);
   const latest = new Set([...new Set(rows.map((r) => r.employee_id))]
     .flatMap((id) => [...latestDecisions(rows.filter((r) => r.employee_id === id)).values()].map((r) => r.id)));
   return (
@@ -131,7 +133,7 @@ export async function DutyAttended({ rows, user, name, when }: {
                 {r.decided_by && <p>{DUTY_STATUS_LABEL[r.status]} by <b>{name(r.decided_by)}</b> · {when(r.decided_at)} · {dutyMarkText(r)}</p>}
                 {r.remarks && <p>Remarks: “{r.remarks}”</p>}
               </div>
-              {latest.has(r.id) && mayDecide(user, r, hasManager) && (
+              {latest.has(r.id) && mayDecide(user, r, hasManager, hrIds) && (
                 <details className="mt-2">
                   <summary className="cursor-pointer text-sm font-semibold text-brand-600">Change decision</summary>
                   <DutyDecisionForm key={r.decided_at} action={decideDuty} id={r.id} submit="Save new decision"

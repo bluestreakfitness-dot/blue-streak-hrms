@@ -46,6 +46,10 @@ export const DUTY_STATUS_LABEL: Record<DutyStatus, string> = {
   cancelled: "Cancelled",
 };
 
+/** An HR Admin's own requests go straight to the Super Admin. */
+export const dutyStatusLabel = (status: DutyStatus, hrAdmin: boolean) =>
+  hrAdmin && (status === "pending" || status === "referred") ? "Waiting for Super Admin" : DUTY_STATUS_LABEL[status];
+
 export const DUTY_TONE = { pending: "amber", referred: "blue", approved: "green", rejected: "red", cancelled: "slate" } as const;
 
 export const DUTY_MARK_LABEL: Record<DutyMark, string> = {

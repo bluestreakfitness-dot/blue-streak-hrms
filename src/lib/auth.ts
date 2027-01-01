@@ -1,9 +1,11 @@
 import "server-only";
 import { cache } from "react";
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { createClient } from "./supabase/server";
 import { isAdminRole, type AppRole } from "./roles";
 import { todayIST } from "./attendance/dates";
+import { VIEW_COOKIE } from "./view";
 
 /** Someone whose last working day has passed (or who is marked exited) can no longer sign in. */
 export function hasLeft(emp: { status?: string | null; exit_date?: string | null } | null, today = todayIST()): boolean {
@@ -13,7 +15,10 @@ export function hasLeft(emp: { status?: string | null; exit_date?: string | null
 export type CurrentUser = {
   userId: string;
   email: string | null;
+  /** What the screens go by: "employee" while an HR Admin is on their personal profile. */
   role: AppRole;
+  /** The login's real role, whatever the view. */
+  actualRole: AppRole;
   branchIds: string[];
   employeeId: string | null;
   name: string;
@@ -38,10 +43,13 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser> => {
   if (!appUser) redirect("/login?error=no-access");
   if (hasLeft(emp)) redirect("/login?error=left");
 
+  const actualRole = appUser.role as AppRole;
+  const personal = actualRole === "hr_admin" && Boolean(emp) && (await cookies()).get(VIEW_COOKIE)?.value === "me";
   return {
     userId: claims.sub,
     email: (claims.email as string | undefined) ?? null,
-    role: appUser.role as AppRole,
+    role: personal ? "employee" : actualRole,
+    actualRole,
     branchIds: appUser.branch_ids ?? [],
     employeeId: emp?.id ?? null,
     name: appUser.display_name || emp?.full_name || (claims.email as string | undefined) || "You",

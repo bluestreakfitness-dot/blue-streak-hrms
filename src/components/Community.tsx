@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { CurrentUser } from "@/lib/auth";
+import { forMyBranch, myBranch } from "@/lib/myBranch";
 import { createClient } from "@/lib/supabase/server";
 import { addDays, formatDate, minutesToTime, toIST, todayIST } from "@/lib/attendance/dates";
 import { sendWish } from "@/app/(app)/celebrate/actions";
@@ -13,10 +14,12 @@ export async function Community({ user }: { user: CurrentUser }) {
   const supabase = await createClient();
   const today = todayIST();
   const nowIso = new Date().toISOString();
+  let liveNotices = supabase.from("notices").select("id, title, pinned, publish_at, expires_on").lte("publish_at", nowIso)
+    .or(`expires_on.is.null,expires_on.gte.${today}`);
+  if (user.role === "employee" && user.actualRole === "hr_admin") liveNotices = forMyBranch(liveNotices, await myBranch(user));
   const [{ data: cel }, { data: notices }, { data: reads }, { data: puzzles }, { data: next }] = await Promise.all([
     supabase.rpc("celebrations", { p_from: today, p_to: addDays(today, 6) }),
-    supabase.from("notices").select("id, title, pinned, publish_at, expires_on").lte("publish_at", nowIso)
-      .or(`expires_on.is.null,expires_on.gte.${today}`).order("pinned", { ascending: false }).order("publish_at", { ascending: false }).limit(20),
+    liveNotices.order("pinned", { ascending: false }).order("publish_at", { ascending: false }).limit(20),
     supabase.from("notice_reads").select("notice_id").eq("user_id", user.userId),
     supabase.from("puzzles").select("id, title, opens_at, closes_at").lte("opens_at", nowIso).order("opens_at", { ascending: false }).limit(1),
     supabase.rpc("next_puzzle_drop"),
